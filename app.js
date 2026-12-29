@@ -884,31 +884,125 @@
 
     if ($('shExportCsvBtn')) {
       $('shExportCsvBtn').addEventListener('click', () => {
-        const groups = groupByReceipt(shopData.income);
-        const rows = [['Sana/Vaqt', 'Sotuvchi', 'Mijoz', 'Telefon', 'Mahsulotlar', 'Jami', 'Naqd', 'Nasiya', 'Izoh']];
-        groups.forEach((g) => {
-          const prods = g.items.map((i) => `${i.product_name} (${i.qty})`).join('; ');
-          rows.push([
-            formatDateTime(g.soldAt),
-            g.sellerName || '',
-            g.customer || 'Oddiy mijoz',
-            g.phone || '',
-            prods,
-            String(g.total),
-            String(g.paid),
-            String(g.debt),
-            g.note || '',
-          ]);
-        });
-        const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const adm = isShopAdmin();
+        const myName = String(session?.user?.name || '').trim();
+        const myId = session?.user?.id || '';
+        const today = todayISO();
+        const weekStart = addDaysISO(-6);
+        const monthStart = `${today.slice(0, 7)}-01`;
+        const inRange = (dStr) => {
+          if (!dStr) return reportRange === 'all' && !reportFrom && !reportTo;
+          if (reportFrom && dStr < reportFrom) return false;
+          if (reportTo && dStr > reportTo) return false;
+          if (reportRange === 'today') return dStr === today;
+          if (reportRange === 'week') return dStr >= weekStart && dStr <= today;
+          if (reportRange === 'month') return dStr >= monthStart && dStr <= today;
+          return true;
+        };
+        const rq = reportSearch.trim().toLowerCase();
+        const matchesSearch = (g) => {
+          if (!rq) return true;
+          const prods = g.items.map((i) => i.product_name || '').join(' ');
+          return `${g.customer || ''} ${g.phone || ''} ${g.sellerName || ''} ${prods}`.toLowerCase().includes(rq);
+        };
+
+        const allGroups = groupByReceipt(shopData.income).filter((g) => inRange(g.date) && matchesSearch(g));
+        const groups = adm
+          ? allGroups
+          : allGroups.filter((g) => {
+              const isMySale = g.items.some((i) => (myId && i.seller_id === myId) || i.seller_name === myName);
+              return isMySale || (g.settledBy && g.settledBy === myName);
+            });
+
+        let sumTotal = 0;
+        let sumPaid = 0;
+        let sumDebt = 0;
+        const bodyRows = groups.map((g, idx) => {
+          const isRet = g.method === 'returned';
+          const isSettled = !isRet && g.debt <= 0 && Boolean(g.settledBy);
+          if (!isRet) {
+            sumTotal += Number(g.total || 0);
+            sumPaid += Number(g.paid || 0);
+            sumDebt += Number(g.debt || 0);
+          }
+          const prods = g.items.map((i) => `${escapeHtml(i.product_name)} (${i.qty})`).join(', ');
+          const rowBg = isRet ? '#fef2f2' : (isSettled ? '#f5f3ff' : (idx % 2 === 1 ? '#f8fafc' : '#ffffff'));
+          const strike = isRet ? 'text-decoration:line-through;color:#94a3b8;' : '';
+          const statusTxt = isRet
+            ? 'Qaytarilgan'
+            : (g.debt > 0 ? 'Nasiya' : (isSettled ? `Yechildi · ${escapeHtml(g.settledBy)}` : 'To‘langan'));
+          const statusColor = isRet ? '#b91c1c' : (g.debt > 0 ? '#b91c1c' : (isSettled ? '#6d28d9' : '#047857'));
+          return `<tr style="background:${rowBg};">
+            <td style="text-align:center;${strike}">${idx + 1}</td>
+            <td style="${strike}">${escapeHtml(formatDateTime(g.soldAt))}</td>
+            <td style="${strike}">${escapeHtml(g.sellerName || '—')}</td>
+            <td style="${strike}"><b>${escapeHtml(g.customer || 'Oddiy mijoz')}</b></td>
+            <td style="${strike}">${escapeHtml(g.phone || '—')}</td>
+            <td style="${strike}">${prods}</td>
+            <td style="text-align:right;font-weight:bold;${strike}">${Math.round(g.total)}</td>
+            <td style="text-align:right;color:#047857;font-weight:bold;${strike}">${Math.round(g.paid)}</td>
+            <td style="text-align:right;color:${g.debt > 0 ? '#b91c1c' : '#64748b'};font-weight:bold;${strike}">${Math.round(g.debt)}</td>
+            <td style="color:${statusColor};font-weight:bold;">${statusTxt}</td>
+            <td style="${strike}">${escapeHtml(g.note || '')}</td>
+          </tr>`;
+        }).join('');
+
+        const shopName = escapeHtml(session?.shop?.name || 'MAGAZIN');
+        const rangeLbl = reportFrom || reportTo
+          ? `${reportFrom || '...'} — ${reportTo || '...'}`
+          : (reportRange === 'today' ? 'Bugun' : reportRange === 'week' ? 'Shu hafta' : reportRange === 'month' ? 'Shu oy' : 'Hammasi');
+
+        const xls = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Hisobot</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
+<style>
+  body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: middle; }
+  th { background: #1e293b; color: #ffffff; font-weight: bold; text-align: center; }
+  .title td { background: #0f172a; color: #fbbf24; font-size: 15pt; font-weight: bold; text-align: center; padding: 10px; border: 1px solid #0f172a; }
+  .sub td { background: #e2e8f0; color: #0f172a; font-size: 10pt; text-align: center; padding: 6px; }
+  .total td { background: #dbeafe; color: #0f172a; font-weight: bold; font-size: 11pt; border-top: 2px solid #1e293b; }
+</style>
+</head>
+<body>
+  <table>
+    <tr class="title"><td colspan="11">${shopName} — SAVDO HISOBOTI</td></tr>
+    <tr class="sub"><td colspan="11">Davr: ${escapeHtml(rangeLbl)} &nbsp;|&nbsp; Sana: ${escapeHtml(today)} &nbsp;|&nbsp; Cheklar: ${groups.filter((g) => g.method !== 'returned').length} ta</td></tr>
+    <tr>
+      <th>№</th>
+      <th>Sana / Vaqt</th>
+      <th>Sotuvchi</th>
+      <th>Mijoz</th>
+      <th>Telefon</th>
+      <th>Mahsulotlar</th>
+      <th>Jami (so‘m)</th>
+      <th>Naqd (so‘m)</th>
+      <th>Nasiya (so‘m)</th>
+      <th>Holat</th>
+      <th>Izoh / Chegirma</th>
+    </tr>
+    ${bodyRows || '<tr><td colspan="11" style="text-align:center;padding:12px;">Ma’lumot yo‘q</td></tr>'}
+    <tr class="total">
+      <td colspan="6" style="text-align:right;">JAMI (qaytarilganlarsiz):</td>
+      <td style="text-align:right;">${Math.round(sumTotal)}</td>
+      <td style="text-align:right;color:#047857;">${Math.round(sumPaid)}</td>
+      <td style="text-align:right;color:#b91c1c;">${Math.round(sumDebt)}</td>
+      <td colspan="2"></td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+        const blob = new Blob([xls], { type: 'application/vnd.ms-excel;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${session.shop.code || 'magazin'}-hisobot-${todayISO()}.csv`;
+        a.download = `${session.shop.code || 'magazin'}-hisobot-${today}.xls`;
         a.click();
         URL.revokeObjectURL(url);
-        toast('CSV hisobot yuklab olindi!');
+        toast('Excel jadval yuklab olindi!');
       });
     }
 
