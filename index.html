@@ -39,7 +39,43 @@
         </label>
         <div class="err-msg" id="loginErr"></div>
         <button type="submit" class="btn btn-primary w-full">Tizimga kirish</button>
+        <button type="button" id="forgotOpenBtn" style="background:none;border:none;color:var(--accent);font-size:13px;font-weight:700;cursor:pointer;padding:4px;">Parolni unutdim?</button>
       </form>
+
+      <!-- 3. FORGOT PASSWORD (Telegram 4-digit OTP + bcrypt reset) -->
+      <div id="forgotWrap" hidden>
+        <form id="forgotFormStep1" class="form-stack">
+          <label class="field">
+            <span>Login</span>
+            <input type="text" id="forgotLogin" class="input" placeholder="Loginingizni kiriting" required />
+          </label>
+          <div class="err-msg" id="forgotErr1"></div>
+          <button type="submit" class="btn btn-income w-full">Davom etish →</button>
+          <button type="button" class="btn btn-outline w-full" id="forgotBackLogin1">← Kirishga qaytish</button>
+        </form>
+
+        <form id="forgotFormStep2" class="form-stack" hidden>
+          <a id="forgotTgDeepLink" href="#" target="_blank" rel="noopener" class="btn btn-primary w-full" style="text-decoration:none;">
+            📲 Telegramdan kodni olish
+          </a>
+          <div class="otp-box" id="forgotOtpInfo" hidden></div>
+          <label class="field">
+            <span>Tasdiqlash kodi</span>
+            <input type="text" id="forgotOtpInput" class="input" placeholder="____" maxlength="4" inputmode="numeric" style="text-align:center;font-size:20px;letter-spacing:0.3em;font-weight:900;" required />
+          </label>
+          <label class="field">
+            <span>Yangi parol (min 8 belgi)</span>
+            <input type="password" id="forgotNewPass" class="input" placeholder="••••••••" minlength="8" required />
+          </label>
+          <label class="field">
+            <span>Yangi parolni tasdiqlash</span>
+            <input type="password" id="forgotNewPass2" class="input" placeholder="••••••••" minlength="8" required />
+          </label>
+          <div class="err-msg" id="forgotErr2"></div>
+          <button type="submit" class="btn btn-income w-full">✅ Parolni yangilash</button>
+          <button type="button" class="btn btn-outline w-full" id="forgotBackLogin2">← Orqaga</button>
+        </form>
+      </div>
 
       <!-- 2. NEW SHOP REGISTRATION (Simplified: Login, Password, Confirm Password, Telegram OTP) -->
       <div id="registerWrap" hidden>

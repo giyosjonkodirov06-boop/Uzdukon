@@ -64,7 +64,8 @@
     document.querySelectorAll('.auth-tab').forEach((b) => b.classList.toggle('active', b.dataset.atab === tab));
     $('shopLoginForm').hidden = tab !== 'login';
     $('registerWrap').hidden = tab !== 'register';
-    ['loginErr', 'regErr1', 'regErr2'].forEach((id) => { if ($(id)) $(id).textContent = ''; });
+    if ($('forgotWrap')) $('forgotWrap').hidden = tab !== 'forgot';
+    ['loginErr', 'regErr1', 'regErr2', 'forgotErr1', 'forgotErr2'].forEach((id) => { if ($(id)) $(id).textContent = ''; });
   }
 
   function showShell(which) {
@@ -871,6 +872,122 @@
         stopTgPoll();
         $('regFormStep2').hidden = true;
         $('regFormStep1').hidden = false;
+      });
+    }
+
+    // 3. FORGOT PASSWORD FLOW (Telegram 4-digit OTP + bcrypt reset)
+    let forgotLoginVal = '';
+    let forgotOtp = null;
+    let forgotTgToken = null;
+    let forgotTgChatId = null;
+
+    async function trySendForgotTelegramOtp() {
+      if (!forgotTgToken || !forgotOtp || forgotTgChatId) return false;
+      const found = await findTelegramChatByToken(forgotTgToken);
+      if (!found) return false;
+      forgotTgChatId = found.chatId;
+      stopTgPoll();
+      const sent = await sendTelegramTo(
+        forgotTgChatId,
+        `🔐 UzDokon SaaS parolni tiklash kodi: ${forgotOtp}\n\nLogin: ${forgotLoginVal}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`
+      );
+      if (sent) {
+        if ($('forgotOtpInfo')) {
+          $('forgotOtpInfo').hidden = false;
+          $('forgotOtpInfo').innerHTML = '✅ 4 xonali kod Telegramingizga yuborildi!';
+        }
+        $('forgotErr2').textContent = '';
+        toast('4 xonali kod Telegramingizga yuborildi!');
+      } else {
+        $('forgotErr2').textContent = 'Kod yuborishda xatolik. Qayta urinib ko‘ring.';
+      }
+      return sent;
+    }
+
+    if ($('forgotOpenBtn')) {
+      $('forgotOpenBtn').addEventListener('click', () => {
+        $('forgotLogin').value = ($('loginUser').value || '').trim();
+        $('forgotFormStep1').hidden = false;
+        $('forgotFormStep2').hidden = true;
+        setAuthTab('forgot');
+      });
+    }
+    if ($('forgotBackLogin1')) $('forgotBackLogin1').addEventListener('click', () => setAuthTab('login'));
+    if ($('forgotBackLogin2')) {
+      $('forgotBackLogin2').addEventListener('click', () => {
+        stopTgPoll();
+        $('forgotFormStep2').hidden = true;
+        $('forgotFormStep1').hidden = false;
+      });
+    }
+    if ($('forgotFormStep1')) {
+      $('forgotFormStep1').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        $('forgotErr1').textContent = '';
+        const login = $('forgotLogin').value.trim();
+        if (!login) { $('forgotErr1').textContent = 'Loginni kiriting'; return; }
+        if (login.toLowerCase() === 'superadmin') {
+          $('forgotErr1').textContent = 'Super-Admin parolini faqat Supabase bazasidan tiklash mumkin!';
+          return;
+        }
+        try {
+          const chk = await sbRpc('saas_is_login_taken', { p_login: login });
+          if (!chk) {
+            $('forgotErr1').textContent = 'Bunday login topilmadi!';
+            return;
+          }
+        } catch (err) {
+          $('forgotErr1').textContent = `Xatolik: ${err.message}`;
+          return;
+        }
+        forgotLoginVal = login;
+        forgotOtp = String(Math.floor(1000 + Math.random() * 9000));
+        forgotTgToken = `rst_${Math.random().toString(36).slice(2, 10)}`;
+        forgotTgChatId = null;
+
+        $('forgotTgDeepLink').href = `https://t.me/${botUsername}?start=${forgotTgToken}`;
+        if ($('forgotOtpInfo')) { $('forgotOtpInfo').hidden = true; $('forgotOtpInfo').innerHTML = ''; }
+        $('forgotOtpInput').value = '';
+        $('forgotNewPass').value = '';
+        $('forgotNewPass2').value = '';
+        $('forgotErr2').textContent = '';
+        $('forgotFormStep1').hidden = true;
+        $('forgotFormStep2').hidden = false;
+
+        stopTgPoll();
+        pendingTgPoll = setInterval(() => { trySendForgotTelegramOtp(); }, 2000);
+      });
+    }
+    if ($('forgotFormStep2')) {
+      $('forgotFormStep2').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        $('forgotErr2').textContent = '';
+        if ($('forgotOtpInput').value.trim() !== forgotOtp) {
+          $('forgotErr2').textContent = '4 xonali tasdiqlash kodi noto‘g‘ri!';
+          return;
+        }
+        const p1 = $('forgotNewPass').value;
+        const p2 = $('forgotNewPass2').value;
+        if (p1.length < 8) { $('forgotErr2').textContent = 'Yangi parol kamida 8 ta belgi bo‘lsin!'; return; }
+        if (p1 !== p2) { $('forgotErr2').textContent = 'Parollar bir xil emas!'; return; }
+
+        stopTgPoll();
+        try {
+          const res = await sbRpc('saas_reset_password', { p_login: forgotLoginVal, p_new_password: p1 });
+          if (!res || !res.ok) {
+            $('forgotErr2').textContent = (res && res.error) || 'Parolni yangilab bo‘lmadi!';
+            return;
+          }
+          forgotOtp = null;
+          forgotTgToken = null;
+          forgotTgChatId = null;
+          $('loginUser').value = forgotLoginVal;
+          $('loginPass').value = '';
+          setAuthTab('login');
+          toast('Parol muvaffaqiyatli yangilandi! Endi kirishingiz mumkin.');
+        } catch (err) {
+          $('forgotErr2').textContent = `Xatolik: ${err.message}`;
+        }
       });
     }
 
