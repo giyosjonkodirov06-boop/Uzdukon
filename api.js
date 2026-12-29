@@ -122,6 +122,13 @@
     }
   }
 
+  async function sbRpc(fnName, params = {}) {
+    return sbFetch(`rpc/${fnName}`, {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  }
+
   global.SaaSApi = {
     uid,
     todayISO,
@@ -131,6 +138,7 @@
     escapeHtml,
     slugify,
     sbFetch,
+    sbRpc,
     sendTelegram,
     sendTelegramTo,
     findTelegramChatByToken,

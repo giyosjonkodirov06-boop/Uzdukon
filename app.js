@@ -3,7 +3,7 @@
 
   const {
     uid, todayISO, addDaysISO, formatMoney, formatDateTime, escapeHtml, slugify,
-    sbFetch, sendTelegram, sendTelegramTo, findTelegramChatByToken, botUsername,
+    sbFetch, sbRpc, sendTelegram, sendTelegramTo, findTelegramChatByToken, botUsername,
   } = window.SaaSApi;
 
   const SESSION_KEY = 'uzdokon_saas_session_v1';
@@ -78,7 +78,7 @@
     let totalAllIncome = 0;
     try {
       const [rows, incRows] = await Promise.all([
-        sbFetch('saas_shops?select=*&order=created_at.desc'),
+        sbFetch('saas_shops?select=id,code,name,owner_name,owner_login,phone,active,expires_at,low_stock_limit,created_at&order=created_at.desc'),
         sbFetch('saas_income?select=total,method'),
       ]);
       superShops = Array.isArray(rows) ? rows : [];
@@ -132,7 +132,7 @@
     const sid = encodeURIComponent(session.shop.id);
     try {
       const [staff, products, income, expenses, debts] = await Promise.all([
-        sbFetch(`saas_staff?shop_id=eq.${sid}&order=created_at.asc`),
+        sbFetch(`saas_staff?select=id,shop_id,name,role,active,created_at&shop_id=eq.${sid}&order=created_at.asc`),
         sbFetch(`saas_products?shop_id=eq.${sid}&order=id.asc`),
         sbFetch(`saas_income?shop_id=eq.${sid}&order=created_at.desc&limit=500`),
         sbFetch(`saas_expenses?shop_id=eq.${sid}&order=created_at.desc&limit=500`),
@@ -704,19 +704,23 @@
           toast('Parol kamida 8 ta belgi bo‘lsin!', true);
           return;
         }
-        const patch = { owner_name, owner_login };
-        if (owner_password) patch.owner_password = owner_password;
         try {
-          await sbFetch(`saas_shops?id=eq.${encodeURIComponent(session.shop.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify(patch),
+          const res = await sbRpc('saas_update_owner_creds', {
+            p_shop_id: session.shop.id,
+            p_owner_name: owner_name,
+            p_owner_login: owner_login,
+            p_new_password: owner_password || '',
           });
-          session.shop = { ...session.shop, ...patch };
+          if (!res || !res.ok) {
+            toast((res && res.error) || 'Yangilab bo‘lmadi', true);
+            return;
+          }
+          session.shop = { ...session.shop, ...(res.shop || { owner_name, owner_login }) };
           if (!session.fromSuper) session.user = { ...session.user, name: owner_name };
           saveSession(session);
           applyShopPermissions();
           $('setOwnerPass').value = '';
-          toast('Admin login/paroli yangilandi!');
+          toast('Admin login/paroli shifrlab yangilandi!');
         } catch (err) {
           toast(`Xatolik: ${err.message}`, true);
         }
@@ -762,92 +766,30 @@
       });
     }
 
-    // 1. UNIFIED LOGIN (Super-Admin / Shop Owner Admin / Seller)
+    // 1. UNIFIED SERVER-SIDE LOGIN (Super-Admin / Shop Owner Admin / Seller)
     $('shopLoginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       $('loginErr').textContent = '';
-      const rawCode = $('loginShopCode') ? $('loginShopCode').value.trim() : '';
-      const code = slugify(rawCode);
       const login = $('loginUser').value.trim();
-      const loginLow = login.toLowerCase();
       const pass = $('loginPass').value;
 
       try {
-        // A) Check Super-Admin FIRST (works with NO shop code!)
-        let supCred = { login: 'superadmin', password: 'super12345' };
-        try {
-          const cfgRows = await sbFetch('saas_super_config?key=eq.super_admin');
-          if (Array.isArray(cfgRows) && cfgRows[0]?.value) supCred = cfgRows[0].value;
-        } catch {}
-        if (loginLow && loginLow === String(supCred.login || '').toLowerCase() && pass === String(supCred.password || '')) {
-          saveSession({ mode: 'super', user: { name: 'Super-Admin', role: 'super' } });
+        const res = await sbRpc('saas_login', { p_login: login, p_password: pass });
+        if (!res || !res.ok) {
+          $('loginErr').textContent = (res && res.error) || 'Login yoki parol noto‘g‘ri!';
+          return;
+        }
+        if (res.mode === 'super') {
+          saveSession({ mode: 'super', user: res.user || { name: 'Super-Admin', role: 'super' } });
           showShell('super');
           await loadSuperShops();
           return;
         }
-
-        // B) Load target shop(s)
-        let shops = [];
-        if (code) {
-          const found = await sbFetch(`saas_shops?code=eq.${encodeURIComponent(code)}`);
-          shops = Array.isArray(found) ? found : [];
-          if (!shops.length) {
-            $('loginErr').textContent = 'Bunday magazin kodi topilmadi!';
-            return;
-          }
-        } else {
-          // If shop code left blank, search across shops (convenient for Owner Admin & unique sellers)
-          const all = await sbFetch('saas_shops?select=*');
-          shops = Array.isArray(all) ? all : [];
-        }
-
-        // C) Check Owner Admin login (case-insensitive login)
-        if (loginLow) {
-          const matchedShop = shops.find(
-            (s) => String(s.owner_login || '').trim().toLowerCase() === loginLow && s.owner_password === pass
-          );
-          if (matchedShop) {
-            if (!matchedShop.active) { $('loginErr').textContent = 'Bu magazin vaqtincha bloklangan!'; return; }
-            if (matchedShop.expires_at && matchedShop.expires_at < todayISO()) {
-              $('loginErr').textContent = 'Obuna muddati tugagan! Super-Adminga murojaat qiling.';
-              return;
-            }
-            saveSession({ mode: 'shop', shop: matchedShop, user: { id: `owner_${matchedShop.id}`, name: matchedShop.owner_name, role: 'admin' } });
-            activeView = 'dash';
-            showShell('shop');
-            applyShopPermissions();
-            await loadShopData();
-            return;
-          }
-        }
-
-        // D) Check Seller password
-        let sellerQuery = `saas_staff?active=eq.true&password=eq.${encodeURIComponent(pass)}`;
-        if (code && shops[0]) {
-          sellerQuery += `&shop_id=eq.${encodeURIComponent(shops[0].id)}`;
-        }
-        const sellers = await sbFetch(sellerQuery);
-        if (Array.isArray(sellers) && sellers.length) {
-          const st = loginLow
-            ? (sellers.find((s) => String(s.name || '').trim().toLowerCase() === loginLow) || sellers[0])
-            : sellers[0];
-          const stShop = shops.find((s) => s.id === st.shop_id);
-          if (stShop) {
-            if (!stShop.active) { $('loginErr').textContent = 'Bu magazin vaqtincha bloklangan!'; return; }
-            if (stShop.expires_at && stShop.expires_at < todayISO()) {
-              $('loginErr').textContent = 'Obuna muddati tugagan! Super-Adminga murojaat qiling.';
-              return;
-            }
-            saveSession({ mode: 'shop', shop: stShop, user: { id: st.id, name: st.name, role: st.role } });
-            activeView = st.role === 'admin' ? 'dash' : 'sell';
-            showShell('shop');
-            applyShopPermissions();
-            await loadShopData();
-            return;
-          }
-        }
-
-        $('loginErr').textContent = 'Login yoki parol noto‘g‘ri!';
+        saveSession({ mode: 'shop', shop: res.shop, user: res.user });
+        activeView = res.user?.role === 'admin' ? 'dash' : 'sell';
+        showShell('shop');
+        applyShopPermissions();
+        await loadShopData();
       } catch (err) {
         $('loginErr').textContent = `Xatolik: ${err.message}`;
       }
@@ -891,8 +833,8 @@
       if (ownerPass !== ownerPass2) { $('regErr1').textContent = 'Parollar bir xil emas!'; return; }
 
       try {
-        const exists = await sbFetch(`saas_shops?code=eq.${encodeURIComponent(code)}`);
-        if (Array.isArray(exists) && exists.length) {
+        const chk = await sbRpc('saas_check_login_available', { p_login: ownerLogin, p_code: code });
+        if (chk && chk.available === false) {
           $('regErr1').textContent = 'Bu login band! Boshqa login kiriting.';
           return;
         }
@@ -942,20 +884,23 @@
       }
       stopTgPoll();
       const shopId = uid('shop');
-      const newShop = {
-        id: shopId,
-        code: pendingReg.code,
-        name: pendingReg.name,
-        owner_name: pendingReg.ownerName,
-        owner_login: pendingReg.ownerLogin,
-        owner_password: pendingReg.ownerPass,
-        phone: pendingReg.phone,
-        active: true,
-        expires_at: addDaysISO(30),
-        low_stock_limit: 5,
-      };
+      const expDate = addDaysISO(30);
       try {
-        await sbFetch('saas_shops', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(newShop) });
+        const res = await sbRpc('saas_register_shop', {
+          p_id: shopId,
+          p_code: pendingReg.code,
+          p_name: pendingReg.name,
+          p_owner_name: pendingReg.ownerName,
+          p_owner_login: pendingReg.ownerLogin,
+          p_owner_password: pendingReg.ownerPass,
+          p_phone: pendingReg.phone,
+          p_expires_at: expDate,
+        });
+        if (!res || !res.ok || !res.shop) {
+          $('regErr2').textContent = (res && res.error) || 'Saqlash xatosi!';
+          return;
+        }
+        const newShop = res.shop;
         // Notify Super-Admin ONLY about the new shop (NOT the OTP code)
         sendTelegram(`🏪 Yangi magazin ochildi!\nNomi: ${newShop.name}\nKodi: ${newShop.code}\nEgasi: ${newShop.owner_name} (${newShop.phone})`);
         saveSession({ mode: 'shop', shop: newShop, user: { id: `owner_${shopId}`, name: newShop.owner_name, role: 'admin' } });
@@ -1199,15 +1144,21 @@
       await loadShopData();
     });
 
-    // Staff
+    // Staff (encrypted via RPC)
     $('shAddStaffForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const pass = $('stPass').value;
       if (pass.length < 8) { toast('Parol kamida 8 ta belgi bo‘lsin!', true); return; }
-      await sbFetch('saas_staff', {
-        method: 'POST', headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ id: uid('st'), shop_id: session.shop.id, name: $('stName').value.trim(), role: 'seller', password: pass, active: true }),
+      const res = await sbRpc('saas_save_staff', {
+        p_id: uid('st'),
+        p_shop_id: session.shop.id,
+        p_name: $('stName').value.trim(),
+        p_role: 'seller',
+        p_password: pass,
+        p_active: true,
+        p_is_new: true,
       });
+      if (!res || !res.ok) { toast((res && res.error) || 'Xatolik', true); return; }
       $('shAddStaffForm').reset();
       toast('Sotuvchi qo‘shildi!');
       await loadShopData();
@@ -1240,9 +1191,16 @@
         toast('Parol kamida 8 ta belgi bo‘lsin!', true);
         return;
       }
-      const patch = { name, active };
-      if (pass) patch.password = pass;
-      await sbFetch(`saas_staff?id=eq.${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+      const res = await sbRpc('saas_save_staff', {
+        p_id: id,
+        p_shop_id: session.shop.id,
+        p_name: name,
+        p_role: 'seller',
+        p_password: pass || '',
+        p_active: active,
+        p_is_new: false,
+      });
+      if (!res || !res.ok) { toast((res && res.error) || 'Xatolik', true); return; }
       $('editStaffModal').hidden = true;
       toast('Xodim ma’lumotlari yangilandi!');
       await loadShopData();
