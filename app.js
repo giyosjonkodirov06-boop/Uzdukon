@@ -1,0 +1,1394 @@
+(() => {
+  'use strict';
+
+  const {
+    uid, todayISO, addDaysISO, formatMoney, formatDateTime, escapeHtml, slugify,
+    sbFetch, sendTelegram, sendTelegramTo, findTelegramChatByToken, botUsername,
+  } = window.SaaSApi;
+
+  const SESSION_KEY = 'uzdokon_saas_session_v1';
+  const $ = (id) => document.getElementById(id);
+
+  let session = loadSession(); // { mode: 'super' | 'shop', shop, user, fromSuper }
+  let pendingReg = null;
+  let pendingOtp = null;
+  let pendingTgToken = null;
+  let pendingTgChatId = null;
+  let pendingTgPoll = null;
+
+  // Shop isolated state
+  let shopData = { staff: [], products: [], income: [], expenses: [], debts: [] };
+  let cart = [];
+  let activeView = 'dash';
+  let searchQ = '';
+  let activeCat = '';
+  let stockCat = '__all__';
+  let reportRange = 'all';
+  let reportFrom = '';
+  let reportTo = '';
+  let superShops = [];
+
+  function loadSession() {
+    try {
+      const r = localStorage.getItem(SESSION_KEY);
+      return r ? JSON.parse(r) : null;
+    } catch { return null; }
+  }
+
+  function saveSession(s) {
+    session = s;
+    try {
+      if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+      else localStorage.removeItem(SESSION_KEY);
+    } catch {}
+  }
+
+  function toast(msg, isErr = false) {
+    const box = $('toasts');
+    const el = document.createElement('div');
+    el.className = `toast ${isErr ? 'err' : ''}`;
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => el.remove(), 2800);
+  }
+
+  function stopTgPoll() {
+    if (pendingTgPoll) {
+      clearInterval(pendingTgPoll);
+      pendingTgPoll = null;
+    }
+  }
+
+  function setAuthTab(tab) {
+    stopTgPoll();
+    document.querySelectorAll('.auth-tab').forEach((b) => b.classList.toggle('active', b.dataset.atab === tab));
+    $('shopLoginForm').hidden = tab !== 'login';
+    $('registerWrap').hidden = tab !== 'register';
+    ['loginErr', 'regErr1', 'regErr2'].forEach((id) => { if ($(id)) $(id).textContent = ''; });
+  }
+
+  function showShell(which) {
+    $('authScreen').hidden = which !== 'auth';
+    $('superShell').hidden = which !== 'super';
+    $('shopShell').hidden = which !== 'shop';
+  }
+
+  // ============ 1. SUPER-ADMIN ============
+  async function loadSuperShops() {
+    let totalAllIncome = 0;
+    try {
+      const [rows, incRows] = await Promise.all([
+        sbFetch('saas_shops?select=*&order=created_at.desc'),
+        sbFetch('saas_income?select=total,method'),
+      ]);
+      superShops = Array.isArray(rows) ? rows : [];
+      if (Array.isArray(incRows)) {
+        totalAllIncome = incRows
+          .filter((x) => x.method !== 'debt_paid')
+          .reduce((s, x) => s + Number(x.total || 0), 0);
+      }
+    } catch (e) {
+      toast(`Xatolik: ${e.message}`, true);
+      superShops = [];
+    }
+    const active = superShops.filter((s) => s.active).length;
+    $('supTotalShops').textContent = superShops.length;
+    $('supActiveShops').textContent = active;
+    $('supBlockedShops').textContent = superShops.length - active;
+    if ($('supTotalIncome')) $('supTotalIncome').textContent = formatMoney(totalAllIncome);
+
+    const body = $('superShopsBody');
+    if (!superShops.length) {
+      body.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px;">Hali magazinlar ro‘yxatdan o‘tmagan</td></tr>';
+      return;
+    }
+
+    body.innerHTML = superShops.map((s) => {
+      const expired = s.expires_at && s.expires_at < todayISO();
+      return `
+        <tr>
+          <td><strong>${escapeHtml(s.name)}</strong></td>
+          <td><code>${escapeHtml(s.code)}</code></td>
+          <td>${escapeHtml(s.owner_name)}<div class="muted">${escapeHtml(s.owner_login)}</div></td>
+          <td>${escapeHtml(s.phone || '—')}</td>
+          <td><span class="badge ${expired ? 'bad' : 'ok'}">${escapeHtml(s.expires_at || 'Cheksiz')}</span></td>
+          <td><span class="badge ${s.active ? 'ok' : 'bad'}">${s.active ? 'Faol' : 'Bloklangan'}</span></td>
+          <td>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" data-sup-open="${escapeHtml(s.id)}">👁 Kirish</button>
+              <button type="button" class="btn btn-income btn-sm" data-sup-ext="${escapeHtml(s.id)}">+30 kun</button>
+              <button type="button" class="btn btn-outline btn-sm" data-sup-tog="${escapeHtml(s.id)}" data-act="${s.active ? '1' : '0'}">${s.active ? 'Bloklash' : 'Ochish'}</button>
+              <button type="button" class="btn btn-danger btn-sm" data-sup-del="${escapeHtml(s.id)}">O‘chirish</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // ============ 2. SHOP DATA (STRICTLY ISOLATED BY shop_id) ============
+  async function loadShopData() {
+    if (!session || session.mode !== 'shop' || !session.shop) return;
+    const sid = encodeURIComponent(session.shop.id);
+    try {
+      const [staff, products, income, expenses, debts] = await Promise.all([
+        sbFetch(`saas_staff?shop_id=eq.${sid}&order=created_at.asc`),
+        sbFetch(`saas_products?shop_id=eq.${sid}&order=id.asc`),
+        sbFetch(`saas_income?shop_id=eq.${sid}&order=created_at.desc&limit=500`),
+        sbFetch(`saas_expenses?shop_id=eq.${sid}&order=created_at.desc&limit=500`),
+        sbFetch(`saas_debts?shop_id=eq.${sid}&order=created_at.desc&limit=500`),
+      ]);
+      shopData = {
+        staff: Array.isArray(staff) ? staff : [],
+        products: Array.isArray(products) ? products : [],
+        income: Array.isArray(income) ? income : [],
+        expenses: Array.isArray(expenses) ? expenses : [],
+        debts: Array.isArray(debts) ? debts : [],
+      };
+    } catch (e) {
+      toast(`Sinxron xatosi: ${e.message}`, true);
+    }
+    renderShopActive();
+  }
+
+  function isShopAdmin() {
+    return session?.user?.role === 'admin';
+  }
+
+  function applyShopPermissions() {
+    const adm = isShopAdmin();
+    const isSupInspect = Boolean(session?.fromSuper);
+    $('shBrandName').textContent = (session?.shop?.name || 'MAGAZIN').toUpperCase();
+    $('shBrandCode').textContent = `Kod: ${session?.shop?.code || ''}`;
+    $('shUserIco').textContent = isSupInspect ? '👑' : (adm ? '🏪' : '🧑‍💼');
+    $('shUserName').textContent = session?.user?.name || '';
+    $('shUserRole').textContent = isSupInspect ? 'Super-Admin · Orqaga ↩' : `${adm ? 'Magazin egasi' : 'Sotuvchi'} · Chiqish ↪`;
+
+    ['shNavDash', 'shNavBuy', 'shNavStaff', 'shNavSettings', 'dExpCard', 'dProfCard', 'rExpCard', 'rProfCard', 'shStockAdminWrap', 'rSellerSummaryCard'].forEach((id) => {
+      if ($(id)) $(id).hidden = !adm;
+    });
+    if ($('shNavReports')) {
+      $('shNavReports').innerHTML = adm ? '📊 Hisobot' : '📊 Mening hisobotim';
+    }
+    if ($('rIncLbl')) $('rIncLbl').textContent = adm ? 'Jami kirim' : 'Mening savdom';
+    if ($('rDebtLbl')) $('rDebtLbl').textContent = adm ? 'Ochiq nasiya' : 'Men yechgan nasiyalar';
+    if ($('rDetailTitle')) {
+      $('rDetailTitle').textContent = adm
+        ? 'Sotuvchilar bo‘yicha batafsil (1 mijoz = 1 bo‘lak)'
+        : 'Mening sotuvlarim va yechgan nasiyalarim';
+    }
+    const startView = adm ? 'dash' : 'sell';
+    if (!adm && ['dash', 'buy', 'staff', 'settings'].includes(activeView)) {
+      activeView = startView;
+    }
+    switchShopView(activeView || startView, true);
+  }
+
+  function switchShopView(view, skipRender = false) {
+    if (['dash', 'buy', 'staff', 'settings'].includes(view) && !isShopAdmin()) {
+      toast('Bu bo‘lim faqat magazin egasi uchun!', true);
+      return;
+    }
+    activeView = view;
+    document.querySelectorAll('#shopShell .view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
+    document.querySelectorAll('#shopShell .nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    const adm = isShopAdmin();
+    const titles = {
+      dash: ['Bosh sahifa', 'Bugungi savdo va ombor'],
+      sell: ['Kirim (Sotuv)', 'Mahsulotlarni tanlab savatga to‘plang'],
+      buy: ['Chiqim (Xarid)', 'Sotib olingan tovar / xomashyolar'],
+      stock: ['Ombor', adm ? 'Mahsulot qo‘shish va ombor qoldig‘i' : 'Tayyor mahsulotlar qoldig‘i'],
+      debts: ['Nasiya', 'Ochiq qarzi bor mijozlar (yechish)'],
+      reports: [adm ? 'Hisobot' : 'Mening hisobotim', adm ? 'Kirim, chiqim, sof foyda va sotuvchilar' : 'O‘zingizning sotuvlaringiz va yechgan nasiyalaringiz'],
+      staff: ['Xodimlar', 'Sotuvchilar va parollar (min 8 belgi)'],
+      settings: ['Sozlash', 'Magazin, admin kirish va eksport sozlamalari'],
+    };
+    const [t, s] = titles[view] || ['Bosh sahifa', ''];
+    $('shTitle').textContent = t;
+    $('shSub').textContent = s;
+    if (!skipRender) renderShopActive();
+  }
+
+  function groupByReceipt(items) {
+    const map = new Map();
+    items.forEach((x) => {
+      // Skip legacy separate debt_paid rows so debt settlement stays in-place & doesn't double-count
+      if (x.method === 'debt_paid') return;
+      const k = x.receipt_no || x.id;
+      if (!map.has(k)) {
+        map.set(k, {
+          key: k,
+          date: x.date,
+          soldAt: x.sold_at || x.created_at || '',
+          customer: x.customer || '',
+          phone: x.phone || '',
+          sellerName: x.seller_name || '',
+          method: x.method || 'cash',
+          note: x.note || '',
+          items: [],
+          total: 0,
+          paidSum: 0,
+          debtSum: 0,
+        });
+      }
+      const g = map.get(k);
+      g.items.push(x);
+      g.total += Number(x.total) || 0;
+      g.paidSum += Number(x.paid_amount) || 0;
+      g.debtSum += Number(x.debt_amount) || 0;
+      if (!g.note && x.note) g.note = x.note;
+    });
+    const dMap = new Map();
+    shopData.debts.forEach((d) => { if (d.receipt_no) dMap.set(d.receipt_no, d); });
+    return Array.from(map.values()).map((g) => {
+      const d = dMap.get(g.key);
+      if (d) {
+        g.paid = Number(d.paid) || 0;
+        g.debt = Number(d.remaining) || 0;
+        g.payments = Array.isArray(d.payments) ? d.payments : [];
+        const lastPay = g.debt <= 0 && g.payments.length ? g.payments[g.payments.length - 1] : null;
+        g.settledBy = lastPay ? (lastPay.by || '') : '';
+        g.settledAmount = lastPay ? Number(lastPay.amount || g.paid || 0) : 0;
+      } else {
+        g.paid = g.paidSum || g.total;
+        g.debt = g.debtSum || 0;
+        g.payments = [];
+        g.settledBy = '';
+        g.settledAmount = 0;
+      }
+      return g;
+    });
+  }
+
+  function renderShopActive() {
+    const openDebts = shopData.debts.filter((d) => Number(d.remaining) > 0);
+    const badge = $('shDebtBadge');
+    badge.textContent = openDebts.length;
+    badge.hidden = openDebts.length === 0;
+
+    if (activeView === 'dash') {
+      const today = todayISO();
+      const tInc = shopData.income.filter((x) => x.date === today && x.method !== 'debt_paid').reduce((s, x) => s + Number(x.total || 0), 0);
+      const tExp = shopData.expenses.filter((x) => x.date === today).reduce((s, x) => s + Number(x.total || 0), 0);
+      const stockUnits = shopData.products.reduce((s, p) => s + (Number(p.stock) || 0), 0);
+      $('dInc').textContent = formatMoney(tInc);
+      $('dExp').textContent = formatMoney(tExp);
+      $('dProf').textContent = formatMoney(tInc - tExp);
+      $('dStock').textContent = `${stockUnits} birlik`;
+
+      const groups = groupByReceipt(shopData.income).slice(0, 12);
+      $('dRecentBody').innerHTML = groups.length
+        ? groups.map((g) => {
+            const isSettled = g.debt <= 0 && Boolean(g.settledBy);
+            const txt = g.items.map((i) => `${escapeHtml(i.product_name)} (${i.qty})`).join(', ');
+            const discHtml = g.note ? `<div class="muted" style="color:var(--gold);font-size:11px;">${escapeHtml(g.note)}</div>` : '';
+            const partHtml = g.debt > 0 && Array.isArray(g.payments) && g.payments.length
+              ? g.payments.map((p) => `<div style="color:var(--income-l);font-size:11px;">+${formatMoney(p.amount)}${p.by ? ` · ${escapeHtml(p.by)}` : ''}</div>`).join('')
+              : '';
+            return `<tr class="${isSettled ? 'purple-row' : ''}">
+              <td>${formatDateTime(g.soldAt)}</td>
+              <td><strong>${escapeHtml(g.customer || 'Oddiy mijoz')}</strong></td>
+              <td style="text-align:center;"><button type="button" class="btn btn-outline btn-sm" data-view-rcp="${escapeHtml(g.key)}" title="Chekni ko‘rish" style="padding:4px 10px;font-size:15px;">🧾</button></td>
+              <td><strong class="${isSettled ? 'purple-txt' : ''}">${formatMoney(g.total)}</strong>${discHtml}</td>
+              <td><strong style="color:var(--income-l);">${formatMoney(g.paid)}</strong>${partHtml}</td>
+              <td>${g.debt > 0 ? `<strong style="color:var(--expense-l);">${formatMoney(g.debt)}</strong>` : (isSettled ? `<button type="button" class="badge purple" data-debt-hist="${escapeHtml(g.key)}" style="cursor:pointer;border:1px solid rgba(192,132,252,0.5);">Nasiya yechildi · ${escapeHtml(g.settledBy)} (${formatMoney(g.settledAmount)})</button>` : '—')}</td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="6" class="muted" style="text-align:center;padding:20px;">Hali sotuv yo‘q</td></tr>';
+    } else if (activeView === 'sell') {
+      renderSellView();
+    } else if (activeView === 'buy') {
+      $('shBuyBody').innerHTML = shopData.expenses.length
+        ? shopData.expenses.map((x) => `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(x.total)}</td><td>${escapeHtml(x.user_name || '—')}</td></tr>`).join('')
+        : '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px;">Xaridlar yo‘q</td></tr>';
+    } else if (activeView === 'stock') {
+      const lowLimit = Number(session?.shop?.low_stock_limit ?? 5);
+      const cats = Array.from(new Set(shopData.products.map((p) => p.category).filter(Boolean))).sort();
+      if ($('prCatList')) {
+        $('prCatList').innerHTML = cats.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('');
+      }
+      const sel = $('shStockCatSel');
+      if (sel) {
+        const cur = stockCat && (stockCat === '__all__' || cats.includes(stockCat)) ? stockCat : '__all__';
+        stockCat = cur;
+        sel.innerHTML = `<option value="__all__">Hammasi (${shopData.products.length})</option>`
+          + cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        sel.value = cur;
+      }
+      const visibleProds = stockCat === '__all__'
+        ? shopData.products
+        : shopData.products.filter((p) => p.category === stockCat);
+
+      $('shStockGrid').innerHTML = !shopData.products.length
+        ? '<div class="muted">Hali mahsulot yo‘q</div>'
+        : visibleProds.map((p) => {
+            const isLow = Number(p.stock) <= lowLimit;
+            return `<div class="prod-card" style="${isLow ? 'border-color:rgba(239,68,68,0.6);' : ''}"><div style="font-size:26px;">${escapeHtml(p.emoji)}</div><strong>${escapeHtml(p.name)}</strong><span class="muted">${escapeHtml(p.category)}</span><div style="font-size:22px;font-weight:900;color:${isLow ? 'var(--expense-l)' : 'var(--accent)'};">${p.stock} <span class="muted">${escapeHtml(p.unit)}</span></div><span style="color:var(--gold);font-weight:800;">${formatMoney(p.price)}</span></div>`;
+          }).join('');
+
+      if ($('shSetProdsBody')) {
+        $('shSetProdsBody').innerHTML = visibleProds.length
+          ? visibleProds.map((p) => `
+          <tr>
+            <td>${escapeHtml(p.emoji)}</td>
+            <td><strong>${escapeHtml(p.name)}</strong></td>
+            <td>${escapeHtml(p.category)}</td>
+            <td>${formatMoney(p.price)}</td>
+            <td>${p.stock} ${escapeHtml(p.unit)}</td>
+            <td>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="btn btn-income btn-sm" data-add-pr="${escapeHtml(p.id)}" title="Kirim qo‘shish">+ Kirim</button>
+                <button type="button" class="btn btn-outline btn-sm" data-edit-pr="${escapeHtml(p.id)}">Tahrirlash</button>
+                <button type="button" class="btn btn-danger btn-sm" data-del-pr="${escapeHtml(p.id)}">O‘chirish</button>
+              </div>
+            </td>
+          </tr>
+        `).join('')
+          : '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px;">Mahsulot yo‘q</td></tr>';
+      }
+    } else if (activeView === 'debts') {
+      const sum = openDebts.reduce((s, d) => s + Number(d.remaining || 0), 0);
+      $('shOpenDebtSum').textContent = `Jami: ${formatMoney(sum)}`;
+      $('shDebtsBody').innerHTML = openDebts.length
+        ? openDebts.map((d) => {
+            const pList = Array.isArray(d.payments) && d.payments.length
+              ? d.payments.map((p) => `<div style="color:var(--income-l);font-size:11px;">+${formatMoney(p.amount)}${p.by ? ` · ${escapeHtml(p.by)}` : ''}</div>`).join('')
+              : '';
+            return `<tr>
+            <td>${formatDateTime(d.sold_at || d.created_at)}</td>
+            <td><strong>${escapeHtml(d.customer)}</strong></td>
+            <td>${escapeHtml(d.phone || '—')}</td>
+            <td class="muted">${escapeHtml(d.items_summary)}</td>
+            <td><strong style="color:var(--income-l);">${formatMoney(d.paid)}</strong>${pList}</td>
+            <td style="color:var(--expense-l);font-weight:900;">${formatMoney(d.remaining)}</td>
+            <td><button type="button" class="btn btn-income btn-sm" data-pay-d="${escapeHtml(d.id)}">Yechish</button></td>
+          </tr>`;
+          }).join('')
+        : '<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">Ochiq nasiya yo‘q ✅</td></tr>';
+    } else if (activeView === 'reports') {
+      const adm = isShopAdmin();
+      const myName = String(session?.user?.name || '').trim();
+      const myId = session?.user?.id || '';
+      const today = todayISO();
+      const weekStart = addDaysISO(-6);
+      const monthStart = `${today.slice(0, 7)}-01`;
+      const inRange = (dStr) => {
+        if (!dStr) return reportRange === 'all' && !reportFrom && !reportTo;
+        if (reportFrom && dStr < reportFrom) return false;
+        if (reportTo && dStr > reportTo) return false;
+        if (reportRange === 'today') return dStr === today;
+        if (reportRange === 'week') return dStr >= weekStart && dStr <= today;
+        if (reportRange === 'month') return dStr >= monthStart && dStr <= today;
+        return true;
+      };
+      const allGroups = groupByReceipt(shopData.income).filter((g) => inRange(g.date));
+      const groups = adm
+        ? allGroups
+        : allGroups.filter((g) => {
+            const isMySale = g.items.some((i) => (myId && i.seller_id === myId) || i.seller_name === myName);
+            const iSettled = g.settledBy && g.settledBy === myName;
+            return isMySale || iSettled;
+          });
+      const tInc = groups.reduce((s, g) => s + Number(g.total || 0), 0);
+      const tExp = shopData.expenses.filter((x) => inRange(x.date)).reduce((s, x) => s + Number(x.total || 0), 0);
+      const tDebt = adm
+        ? groups.reduce((s, g) => s + Number(g.debt || 0), 0)
+        : shopData.debts.reduce((s, d) => {
+            if (!Array.isArray(d.payments)) return s;
+            return s + d.payments
+              .filter((p) => p.by === myName && inRange(p.date))
+              .reduce((ps, p) => ps + Number(p.amount || 0), 0);
+          }, 0);
+      $('rInc').textContent = formatMoney(tInc);
+      $('rExp').textContent = formatMoney(tExp);
+      $('rProf').textContent = formatMoney(tInc - tExp);
+      $('rDebt').textContent = formatMoney(tDebt);
+
+      if (adm && $('rSellerSummaryBody')) {
+        const sMap = new Map();
+        allGroups.forEach((g) => {
+          const sn = g.sellerName || 'Noma’lum';
+          if (!sMap.has(sn)) sMap.set(sn, { name: sn, count: 0, total: 0, paid: 0, debt: 0 });
+          const r = sMap.get(sn);
+          r.count += 1;
+          r.total += Number(g.total || 0);
+          r.paid += Number(g.paid || 0);
+          r.debt += Number(g.debt || 0);
+        });
+        const sRows = Array.from(sMap.values()).sort((a, b) => b.total - a.total);
+        $('rSellerSummaryBody').innerHTML = sRows.length
+          ? sRows.map((r) => `<tr><td><strong>${escapeHtml(r.name)}</strong></td><td>${r.count} ta</td><td style="font-weight:900;">${formatMoney(r.total)}</td><td style="color:var(--income-l);">${formatMoney(r.paid)}</td><td style="color:${r.debt > 0 ? 'var(--expense-l)' : 'var(--muted)'};">${r.debt > 0 ? formatMoney(r.debt) : '—'}</td></tr>`).join('')
+          : '<tr><td colspan="5" class="muted" style="text-align:center;padding:14px;">Bu davrda sotuv yo‘q</td></tr>';
+      }
+
+      $('rDetailBody').innerHTML = groups.length
+        ? groups.map((g) => {
+            const isSettled = g.debt <= 0 && Boolean(g.settledBy);
+            const txt = g.items.map((i) => `${escapeHtml(i.product_name)} (${i.qty})`).join(', ');
+            const discHtml = g.note ? `<div class="muted" style="color:var(--gold);font-size:11px;">${escapeHtml(g.note)}</div>` : '';
+            const partHtml = g.debt > 0 && Array.isArray(g.payments) && g.payments.length
+              ? g.payments.map((p) => `<div style="color:var(--income-l);font-size:11px;">+${formatMoney(p.amount)}${p.by ? ` · ${escapeHtml(p.by)}` : ''}</div>`).join('')
+              : '';
+            return `<tr class="${isSettled ? 'purple-row' : ''}">
+              <td>${formatDateTime(g.soldAt)}</td>
+              <td class="${isSettled ? 'purple-txt' : ''}">${escapeHtml(g.sellerName || '—')}</td>
+              <td><strong>${escapeHtml(g.customer || 'Oddiy mijoz')}</strong></td>
+              <td style="text-align:center;"><button type="button" class="btn btn-outline btn-sm" data-view-rcp="${escapeHtml(g.key)}" title="Chekni ko‘rish" style="padding:4px 10px;font-size:15px;">🧾</button></td>
+              <td><strong class="${isSettled ? 'purple-txt' : ''}">${formatMoney(g.total)}</strong>${discHtml}</td>
+              <td><strong style="color:var(--income-l);">${formatMoney(g.paid)}</strong>${partHtml}</td>
+              <td>${g.debt > 0 ? `<strong style="color:var(--expense-l);">${formatMoney(g.debt)}</strong>` : (isSettled ? `<button type="button" class="badge purple" data-debt-hist="${escapeHtml(g.key)}" style="cursor:pointer;border:1px solid rgba(192,132,252,0.5);">Nasiya yechildi · ${escapeHtml(g.settledBy)} (${formatMoney(g.settledAmount)})</button>` : '—')}</td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">Ma’lumot yo‘q</td></tr>';
+    } else if (activeView === 'staff') {
+      $('shStaffBody').innerHTML = shopData.staff.map((s) => `
+        <tr>
+          <td><strong>${s.role === 'admin' ? '👑' : '🧑‍💼'} ${escapeHtml(s.name)}</strong></td>
+          <td>${s.role === 'admin' ? 'Admin' : 'Sotuvchi'}</td>
+          <td><span class="badge ${s.active ? 'ok' : 'bad'}">${s.active ? 'Faol' : 'Blok'}</span></td>
+          <td>${s.role !== 'admin' ? `<div style="display:flex;gap:5px;"><button type="button" class="btn btn-outline btn-sm" data-edit-st="${escapeHtml(s.id)}">Tahrirlash</button><button type="button" class="btn btn-danger btn-sm" data-del-st="${escapeHtml(s.id)}">O‘chirish</button></div>` : '—'}</td>
+        </tr>
+      `).join('');
+    } else if (activeView === 'settings') {
+      const sh = session?.shop || {};
+      if ($('setShopName')) $('setShopName').value = sh.name || '';
+      if ($('setShopPhone')) $('setShopPhone').value = sh.phone || '';
+      if ($('setLowStock')) $('setLowStock').value = sh.low_stock_limit ?? 5;
+      if ($('setOwnerName')) $('setOwnerName').value = sh.owner_name || '';
+      if ($('setOwnerLogin')) $('setOwnerLogin').value = sh.owner_login || '';
+      if ($('setOwnerPass')) $('setOwnerPass').value = '';
+      if ($('setInfoCode')) $('setInfoCode').textContent = sh.code || '—';
+      if ($('setInfoExpiry')) $('setInfoExpiry').textContent = sh.expires_at || 'Cheksiz';
+      if ($('setInfoStatus')) {
+        $('setInfoStatus').textContent = sh.active ? 'Faol' : 'Bloklangan';
+        $('setInfoStatus').className = `badge ${sh.active ? 'ok' : 'bad'}`;
+      }
+    }
+  }
+
+  function renderSellView() {
+    const cats = Array.from(new Set(shopData.products.map((p) => p.category).filter(Boolean))).sort();
+    if ($('shCatChips')) {
+      $('shCatChips').innerHTML = cats.length > 1
+        ? [`<button type="button" class="btn btn-sm ${!activeCat ? 'btn-primary' : 'btn-outline'}" data-cat="">Hammasi</button>`]
+            .concat(cats.map((c) => `<button type="button" class="btn btn-sm ${activeCat === c ? 'btn-primary' : 'btn-outline'}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`))
+            .join('')
+        : '';
+    }
+    const q = searchQ.trim().toLowerCase();
+    const list = shopData.products.filter((p) => {
+      if (activeCat && p.category !== activeCat) return false;
+      return !q || `${p.name} ${p.category}`.toLowerCase().includes(q);
+    });
+    $('shProdGrid').innerHTML = list.length
+      ? list.map((p) => {
+          const ex = cart.find((c) => c.id === p.id);
+          const qv = ex ? ex.qty : 0;
+          return `
+            <div class="prod-card ${ex ? 'in-cart' : ''}">
+              <div>
+                <div style="font-size:26px;">${escapeHtml(p.emoji)}</div>
+                <div style="font-weight:800;font-size:13.5px;">${escapeHtml(p.name)}</div>
+                <div class="muted">Ombor: ${p.stock} ${escapeHtml(p.unit)}</div>
+              </div>
+              <div style="color:var(--gold);font-weight:900;">${formatMoney(p.price)}</div>
+              <div class="qty-ctrl">
+                <button type="button" data-pdec="${escapeHtml(p.id)}">−</button>
+                <input type="number" min="0" step="any" value="${qv > 0 ? qv : ''}" placeholder="0" data-pqty="${escapeHtml(p.id)}" />
+                <button type="button" data-pinc="${escapeHtml(p.id)}">+</button>
+              </div>
+              <input type="number" min="0" step="any" value="${qv > 0 ? Math.round(qv * Number(p.price)) : ''}" placeholder="Summa (so‘m)" data-pamt="${escapeHtml(p.id)}" class="input" style="padding:6px 8px;font-size:12.5px;text-align:center;" />
+            </div>
+          `;
+        }).join('')
+      : '<div class="muted" style="grid-column:1/-1;text-align:center;padding:24px;">Mahsulot yo‘q. Admin Sozlash bo‘limidan qo‘shadi.</div>';
+
+    const tot = cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
+    $('shCartTotal').textContent = formatMoney(tot);
+    $('shOpenReceipt').disabled = cart.length === 0;
+    $('shCartList').innerHTML = cart.length
+      ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')
+      : '<div class="muted" style="text-align:center;padding:12px;">Savat bo‘sh</div>';
+  }
+
+  function setCartQty(pid, val) {
+    const p = shopData.products.find((x) => x.id === pid);
+    if (!p) return;
+    const i = cart.findIndex((c) => c.id === pid);
+    if (!(val > 0)) { if (i >= 0) cart.splice(i, 1); }
+    else if (i >= 0) cart[i].qty = Number(val.toFixed(3));
+    else cart.push({ id: p.id, name: p.name, unit: p.unit, price: Number(p.price), qty: Number(val.toFixed(3)) });
+  }
+
+  function refreshCartSidebar() {
+    const tot = cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
+    $('shCartTotal').textContent = formatMoney(tot);
+    $('shOpenReceipt').disabled = cart.length === 0;
+    $('shCartList').innerHTML = cart.length
+      ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')
+      : '<div class="muted" style="text-align:center;padding:12px;">Savat bo‘sh</div>';
+  }
+
+  function getRawCartTotal() {
+    return cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
+  }
+
+  function updateRcpCalc() {
+    const rawTotal = getRawCartTotal();
+    const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
+    const discAmt = Math.max(0, rawTotal - finalTotal);
+    const pct = rawTotal > 0 ? Math.round((discAmt / rawTotal) * 10000) / 100 : 0;
+
+    $('rcpDiscInfoRow').hidden = discAmt <= 0;
+    $('rcpDiscAmtText').textContent = `−${formatMoney(discAmt)} (${pct}%)`;
+
+    const paid = Math.max(0, Math.min(finalTotal, Number($('rcpPaidIn').value) || 0));
+    const debt = Math.max(0, finalTotal - paid);
+    $('rcpDebtCalc').textContent = formatMoney(debt);
+    $('rcpDebtReq').hidden = debt <= 0;
+  }
+
+  function syncRcpFromPct() {
+    const rawTotal = getRawCartTotal();
+    const pct = Math.max(0, Math.min(100, Number($('rcpDiscPct').value) || 0));
+    const discAmt = Math.round((rawTotal * pct) / 100);
+    const finalTotal = Math.max(0, rawTotal - discAmt);
+    $('rcpFinalIn').value = finalTotal;
+    if ($('shPayMethod').value !== 'debt') $('rcpPaidIn').value = finalTotal;
+    else if (Number($('rcpPaidIn').value) > finalTotal) $('rcpPaidIn').value = finalTotal;
+    updateRcpCalc();
+  }
+
+  function syncRcpFromFinal() {
+    const rawTotal = getRawCartTotal();
+    const finalVal = Number($('rcpFinalIn').value);
+    const finalTotal = Math.max(0, Math.min(rawTotal, Number.isFinite(finalVal) ? finalVal : rawTotal));
+    const discAmt = Math.max(0, rawTotal - finalTotal);
+    const pct = rawTotal > 0 ? Math.round((discAmt / rawTotal) * 10000) / 100 : 0;
+    $('rcpDiscPct').value = pct > 0 ? pct : '';
+    if ($('shPayMethod').value !== 'debt') $('rcpPaidIn').value = finalTotal;
+    else if (Number($('rcpPaidIn').value) > finalTotal) $('rcpPaidIn').value = finalTotal;
+    updateRcpCalc();
+  }
+
+  // Input sanitizers & masks
+  function filterLettersOnly(val) {
+    return String(val || '').replace(/[^A-Za-zА-Яа-яЁёЎўҚқҒғҲҳ‘’'`\s-]/g, '');
+  }
+
+  function formatUzPhone(val) {
+    let digits = String(val || '').replace(/\D/g, '');
+    if (digits.startsWith('998')) digits = digits.slice(3);
+    digits = digits.slice(0, 9);
+    if (!digits.length) return '';
+    let out = '+998 ';
+    out += digits.slice(0, 2);
+    if (digits.length > 2) out += '-' + digits.slice(2, 5);
+    if (digits.length > 5) out += '-' + digits.slice(5, 7);
+    if (digits.length > 7) out += '-' + digits.slice(7, 9);
+    return out;
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('.auth-tab').forEach((b) => b.addEventListener('click', () => setAuthTab(b.dataset.atab)));
+    document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; }));
+
+    // Clickable settled debt badge -> show full payment history modal
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-debt-hist]');
+      if (btn) {
+        const key = btn.dataset.debtHist;
+        const d = shopData.debts.find((x) => x.receipt_no === key);
+        if (!d) return;
+        const pays = Array.isArray(d.payments) ? d.payments : [];
+        $('debtHistHead').innerHTML = `<strong>${escapeHtml(d.customer)}</strong> ${d.phone ? `(${escapeHtml(d.phone)})` : ''}<br /><span class="muted">Mahsulotlar: ${escapeHtml(d.items_summary || '—')}</span><br />Jami: <strong>${formatMoney(d.total)}</strong>`;
+        $('debtHistBody').innerHTML = pays.length
+          ? pays.map((p) => `<tr><td>${formatDateTime(p.time || p.date)}</td><td style="color:var(--income-l);font-weight:800;">${formatMoney(p.amount)}</td><td><strong>${escapeHtml(p.by || '—')}</strong></td></tr>`).join('')
+          : '<tr><td colspan="3" class="muted" style="text-align:center;padding:14px;">To‘lov tarixi yo‘q</td></tr>';
+        $('debtHistModal').hidden = false;
+        return;
+      }
+
+      const rBtn = e.target.closest('[data-view-rcp]');
+      if (rBtn) {
+        const key = rBtn.dataset.viewRcp;
+        const g = groupByReceipt(shopData.income).find((x) => x.key === key);
+        if (!g) return;
+        const shopName = (session?.shop?.name || 'MAGAZIN').toUpperCase();
+        const itemsHtml = g.items
+          .map((i) => `<div class="rcp-r"><span>${escapeHtml(i.product_name)} (${i.qty} × ${formatMoney(i.price).replace(' so‘m', '')})</span><strong>${formatMoney(i.total)}</strong></div>`)
+          .join('');
+        const isSettled = g.debt <= 0 && Boolean(g.settledBy);
+        $('viewRcpPaper').innerHTML =
+          `<div style="text-align:center;font-weight:900;font-size:15px;">${escapeHtml(shopName)}</div>` +
+          `<div style="text-align:center;font-size:11.5px;color:#475569;margin-top:2px;">${formatDateTime(g.soldAt)}</div>` +
+          `<div style="font-size:12px;margin-top:6px;">Sotuvchi: <strong>${escapeHtml(g.sellerName || '—')}</strong></div>` +
+          `<div style="font-size:12px;">Mijoz: <strong>${escapeHtml(g.customer || 'Oddiy mijoz')}</strong>${g.phone ? ` (${escapeHtml(g.phone)})` : ''}</div>` +
+          `<hr class="rcp-hr"/>` +
+          itemsHtml +
+          `<hr class="rcp-hr"/>` +
+          (g.note ? `<div class="rcp-r" style="font-size:12px;color:#b45309;"><span>Izoh:</span><span>${escapeHtml(g.note)}</span></div>` : '') +
+          `<div class="rcp-r" style="font-size:15px;font-weight:900;"><span>JAMI:</span><span>${formatMoney(g.total)}</span></div>` +
+          `<div class="rcp-r" style="color:#047857;font-weight:700;"><span>To‘landi (Naqd):</span><span>${formatMoney(g.paid)}</span></div>` +
+          (g.debt > 0
+            ? `<div class="rcp-r" style="color:#b91c1c;font-weight:900;"><span>Nasiya:</span><span>${formatMoney(g.debt)}</span></div>`
+            : (isSettled ? `<div class="rcp-r" style="color:#6d28d9;font-weight:800;"><span>Holat:</span><span>Yechildi · ${escapeHtml(g.settledBy)}</span></div>` : '')) +
+          `<hr class="rcp-hr"/><div style="text-align:center;font-size:11.5px;color:#475569;">Xaridingiz uchun rahmat!</div>`;
+        $('viewRcpModal').hidden = false;
+      }
+    });
+
+    if ($('viewRcpPrintBtn')) {
+      $('viewRcpPrintBtn').addEventListener('click', () => {
+        const html = $('viewRcpPaper').innerHTML;
+        const w = window.open('', '_blank', 'width=340,height=520');
+        if (!w) { toast('Brauzer chop oynasini blokladi', true); return; }
+        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Chek</title><style>body{font-family:monospace;font-size:12px;width:280px;margin:0 auto;padding:8px;color:#000;}hr,.rcp-hr{border:none;border-top:1px dashed #333;margin:6px 0;}.rcp-r{display:flex;justify-content:space-between;margin:3px 0;}</style></head><body>${html}<script>window.print();setTimeout(()=>window.close(),300);</script></body></html>`);
+        w.document.close();
+      });
+    }
+
+    // Letters-only for customer name (nasiya)
+    ['shCustomer', 'rcpCustIn'].forEach((id) => {
+      if ($(id)) {
+        $(id).addEventListener('input', (e) => {
+          const clean = filterLettersOnly(e.target.value);
+          if (e.target.value !== clean) e.target.value = clean;
+        });
+      }
+    });
+
+    // +998 __-___-__-__ mask for phone inputs (max 9 digits after +998)
+    ['shPhone', 'rcpPhoneIn', 'regPhone', 'setShopPhone'].forEach((id) => {
+      if ($(id)) {
+        $(id).addEventListener('input', (e) => {
+          e.target.value = formatUzPhone(e.target.value);
+        });
+        $(id).addEventListener('focus', (e) => {
+          if (!e.target.value) e.target.value = '+998 ';
+        });
+      }
+    });
+
+    // Settings: shop info & admin credentials & CSV export
+    if ($('shSaveSettingsForm')) {
+      $('shSaveSettingsForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = $('setShopName').value.trim();
+        const phone = $('setShopPhone').value.trim();
+        const low_stock_limit = Math.max(0, Number($('setLowStock').value) || 0);
+        if (!name) return;
+        try {
+          await sbFetch(`saas_shops?id=eq.${encodeURIComponent(session.shop.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ name, phone, low_stock_limit }),
+          });
+          session.shop = { ...session.shop, name, phone, low_stock_limit };
+          saveSession(session);
+          applyShopPermissions();
+          toast('Magazin sozlamalari saqlandi!');
+        } catch (err) {
+          toast(`Xatolik: ${err.message}`, true);
+        }
+      });
+    }
+
+    if ($('shSaveAdminCredForm')) {
+      $('shSaveAdminCredForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const owner_name = $('setOwnerName').value.trim();
+        const owner_login = $('setOwnerLogin').value.trim();
+        const owner_password = $('setOwnerPass').value;
+        if (!owner_name || !owner_login) return;
+        if (owner_password && owner_password.length < 8) {
+          toast('Parol kamida 8 ta belgi bo‘lsin!', true);
+          return;
+        }
+        const patch = { owner_name, owner_login };
+        if (owner_password) patch.owner_password = owner_password;
+        try {
+          await sbFetch(`saas_shops?id=eq.${encodeURIComponent(session.shop.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(patch),
+          });
+          session.shop = { ...session.shop, ...patch };
+          if (!session.fromSuper) session.user = { ...session.user, name: owner_name };
+          saveSession(session);
+          applyShopPermissions();
+          $('setOwnerPass').value = '';
+          toast('Admin login/paroli yangilandi!');
+        } catch (err) {
+          toast(`Xatolik: ${err.message}`, true);
+        }
+      });
+    }
+
+    if ($('shExportCsvBtn')) {
+      $('shExportCsvBtn').addEventListener('click', () => {
+        const groups = groupByReceipt(shopData.income);
+        const rows = [['Sana/Vaqt', 'Sotuvchi', 'Mijoz', 'Telefon', 'Mahsulotlar', 'Jami', 'Naqd', 'Nasiya', 'Izoh']];
+        groups.forEach((g) => {
+          const prods = g.items.map((i) => `${i.product_name} (${i.qty})`).join('; ');
+          rows.push([
+            formatDateTime(g.soldAt),
+            g.sellerName || '',
+            g.customer || 'Oddiy mijoz',
+            g.phone || '',
+            prods,
+            String(g.total),
+            String(g.paid),
+            String(g.debt),
+            g.note || '',
+          ]);
+        });
+        const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${session.shop.code || 'magazin'}-hisobot-${todayISO()}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast('CSV hisobot yuklab olindi!');
+      });
+    }
+
+    // Emoji picker click
+    if ($('prEmojiPicker')) {
+      $('prEmojiPicker').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ep]');
+        if (!btn) return;
+        $('prEmoji').value = btn.dataset.ep;
+      });
+    }
+
+    // 1. UNIFIED LOGIN (Super-Admin / Shop Owner Admin / Seller)
+    $('shopLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('loginErr').textContent = '';
+      const rawCode = $('loginShopCode') ? $('loginShopCode').value.trim() : '';
+      const code = slugify(rawCode);
+      const login = $('loginUser').value.trim();
+      const loginLow = login.toLowerCase();
+      const pass = $('loginPass').value;
+
+      try {
+        // A) Check Super-Admin FIRST (works with NO shop code!)
+        let supCred = { login: 'superadmin', password: 'super12345' };
+        try {
+          const cfgRows = await sbFetch('saas_super_config?key=eq.super_admin');
+          if (Array.isArray(cfgRows) && cfgRows[0]?.value) supCred = cfgRows[0].value;
+        } catch {}
+        if (loginLow && loginLow === String(supCred.login || '').toLowerCase() && pass === String(supCred.password || '')) {
+          saveSession({ mode: 'super', user: { name: 'Super-Admin', role: 'super' } });
+          showShell('super');
+          await loadSuperShops();
+          return;
+        }
+
+        // B) Load target shop(s)
+        let shops = [];
+        if (code) {
+          const found = await sbFetch(`saas_shops?code=eq.${encodeURIComponent(code)}`);
+          shops = Array.isArray(found) ? found : [];
+          if (!shops.length) {
+            $('loginErr').textContent = 'Bunday magazin kodi topilmadi!';
+            return;
+          }
+        } else {
+          // If shop code left blank, search across shops (convenient for Owner Admin & unique sellers)
+          const all = await sbFetch('saas_shops?select=*');
+          shops = Array.isArray(all) ? all : [];
+        }
+
+        // C) Check Owner Admin login (case-insensitive login)
+        if (loginLow) {
+          const matchedShop = shops.find(
+            (s) => String(s.owner_login || '').trim().toLowerCase() === loginLow && s.owner_password === pass
+          );
+          if (matchedShop) {
+            if (!matchedShop.active) { $('loginErr').textContent = 'Bu magazin vaqtincha bloklangan!'; return; }
+            if (matchedShop.expires_at && matchedShop.expires_at < todayISO()) {
+              $('loginErr').textContent = 'Obuna muddati tugagan! Super-Adminga murojaat qiling.';
+              return;
+            }
+            saveSession({ mode: 'shop', shop: matchedShop, user: { id: `owner_${matchedShop.id}`, name: matchedShop.owner_name, role: 'admin' } });
+            activeView = 'dash';
+            showShell('shop');
+            applyShopPermissions();
+            await loadShopData();
+            return;
+          }
+        }
+
+        // D) Check Seller password
+        let sellerQuery = `saas_staff?active=eq.true&password=eq.${encodeURIComponent(pass)}`;
+        if (code && shops[0]) {
+          sellerQuery += `&shop_id=eq.${encodeURIComponent(shops[0].id)}`;
+        }
+        const sellers = await sbFetch(sellerQuery);
+        if (Array.isArray(sellers) && sellers.length) {
+          const st = loginLow
+            ? (sellers.find((s) => String(s.name || '').trim().toLowerCase() === loginLow) || sellers[0])
+            : sellers[0];
+          const stShop = shops.find((s) => s.id === st.shop_id);
+          if (stShop) {
+            if (!stShop.active) { $('loginErr').textContent = 'Bu magazin vaqtincha bloklangan!'; return; }
+            if (stShop.expires_at && stShop.expires_at < todayISO()) {
+              $('loginErr').textContent = 'Obuna muddati tugagan! Super-Adminga murojaat qiling.';
+              return;
+            }
+            saveSession({ mode: 'shop', shop: stShop, user: { id: st.id, name: st.name, role: st.role } });
+            activeView = st.role === 'admin' ? 'dash' : 'sell';
+            showShell('shop');
+            applyShopPermissions();
+            await loadShopData();
+            return;
+          }
+        }
+
+        $('loginErr').textContent = 'Login yoki parol noto‘g‘ri!';
+      } catch (err) {
+        $('loginErr').textContent = `Xatolik: ${err.message}`;
+      }
+    });
+
+    // Helper to check Telegram & send 4-digit OTP directly to THAT user (NOT Super-Admin!)
+    async function trySendUserTelegramOtp() {
+      if (!pendingTgToken || !pendingOtp || pendingTgChatId) return false;
+      const found = await findTelegramChatByToken(pendingTgToken);
+      if (!found) return false;
+      pendingTgChatId = found.chatId;
+      stopTgPoll();
+      const sent = await sendTelegramTo(
+        pendingTgChatId,
+        `🔐 UzDokon SaaS tasdiqlash kodi: ${pendingOtp}\n\nLogin: ${pendingReg.ownerLogin}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`
+      );
+      if (sent) {
+        if ($('regOtpInfo')) {
+          $('regOtpInfo').hidden = false;
+          $('regOtpInfo').innerHTML = '✅ 4 xonali kod Telegramingizga yuborildi!';
+        }
+        $('regErr2').textContent = '';
+        toast('4 xonali kod Telegramingizga yuborildi!');
+      } else {
+        $('regErr2').textContent = 'Kod yuborishda xatolik. Qayta urinib ko‘ring.';
+      }
+      return sent;
+    }
+
+    // 2. New Shop Registration (Step 1 -> Login, Password, Confirm Password)
+    $('regFormStep1').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('regErr1').textContent = '';
+      const ownerLogin = $('regOwnerLogin').value.trim();
+      const ownerPass = $('regOwnerPass').value;
+      const ownerPass2 = $('regOwnerPass2').value;
+      const code = slugify(ownerLogin) || uid('shop').slice(0, 12);
+
+      if (!ownerLogin) { $('regErr1').textContent = 'Loginni kiriting'; return; }
+      if (ownerPass.length < 8) { $('regErr1').textContent = 'Parol kamida 8 ta belgi bo‘lsin'; return; }
+      if (ownerPass !== ownerPass2) { $('regErr1').textContent = 'Parollar bir xil emas!'; return; }
+
+      try {
+        const exists = await sbFetch(`saas_shops?code=eq.${encodeURIComponent(code)}`);
+        if (Array.isArray(exists) && exists.length) {
+          $('regErr1').textContent = 'Bu login band! Boshqa login kiriting.';
+          return;
+        }
+      } catch (err) {
+        $('regErr1').textContent = `Xatolik: ${err.message}`;
+        return;
+      }
+
+      pendingReg = { name: ownerLogin, code, ownerName: ownerLogin, phone: '', ownerLogin, ownerPass };
+      pendingOtp = String(Math.floor(1000 + Math.random() * 9000)); // 4-digit OTP
+      pendingTgToken = `reg_${Math.random().toString(36).slice(2, 10)}`;
+      pendingTgChatId = null;
+
+      $('regTgDeepLink').href = `https://t.me/${botUsername}?start=${pendingTgToken}`;
+      if ($('regOtpInfo')) { $('regOtpInfo').hidden = true; $('regOtpInfo').innerHTML = ''; }
+      $('regOtpInput').value = '';
+      $('regErr2').textContent = '';
+      $('regFormStep1').hidden = true;
+      $('regFormStep2').hidden = false;
+
+      stopTgPoll();
+      pendingTgPoll = setInterval(() => { trySendUserTelegramOtp(); }, 2000);
+    });
+
+    if ($('regCheckTgBtn')) {
+      $('regCheckTgBtn').addEventListener('click', async () => {
+        $('regErr2').textContent = '';
+        await trySendUserTelegramOtp();
+      });
+    }
+
+    if ($('regBackBtn')) {
+      $('regBackBtn').addEventListener('click', () => {
+        stopTgPoll();
+        $('regFormStep2').hidden = true;
+        $('regFormStep1').hidden = false;
+      });
+    }
+
+    // Step 2 -> verify 4-digit OTP and open new isolated shop
+    $('regFormStep2').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('regErr2').textContent = '';
+      if (!pendingReg || $('regOtpInput').value.trim() !== pendingOtp) {
+        $('regErr2').textContent = '4 xonali tasdiqlash kodi noto‘g‘ri!';
+        return;
+      }
+      stopTgPoll();
+      const shopId = uid('shop');
+      const newShop = {
+        id: shopId,
+        code: pendingReg.code,
+        name: pendingReg.name,
+        owner_name: pendingReg.ownerName,
+        owner_login: pendingReg.ownerLogin,
+        owner_password: pendingReg.ownerPass,
+        phone: pendingReg.phone,
+        active: true,
+        expires_at: addDaysISO(30),
+        low_stock_limit: 5,
+      };
+      try {
+        await sbFetch('saas_shops', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(newShop) });
+        // Notify Super-Admin ONLY about the new shop (NOT the OTP code)
+        sendTelegram(`🏪 Yangi magazin ochildi!\nNomi: ${newShop.name}\nKodi: ${newShop.code}\nEgasi: ${newShop.owner_name} (${newShop.phone})`);
+        saveSession({ mode: 'shop', shop: newShop, user: { id: `owner_${shopId}`, name: newShop.owner_name, role: 'admin' } });
+        pendingReg = null;
+        pendingOtp = null;
+        pendingTgToken = null;
+        pendingTgChatId = null;
+        activeView = 'dash';
+        showShell('shop');
+        applyShopPermissions();
+        await loadShopData();
+        toast(`${newShop.name} ochildi! 30 kun bepul faol.`);
+      } catch (err) {
+        $('regErr2').textContent = `Saqlash xatosi: ${err.message}`;
+      }
+    });
+
+    $('superLogoutBtn').addEventListener('click', () => { saveSession(null); showShell('auth'); });
+    $('superRefreshBtn').addEventListener('click', loadSuperShops);
+    $('superShopsBody').addEventListener('click', async (e) => {
+      const openBtn = e.target.closest('[data-sup-open]');
+      const ext = e.target.closest('[data-sup-ext]');
+      const tog = e.target.closest('[data-sup-tog]');
+      const del = e.target.closest('[data-sup-del]');
+      if (openBtn) {
+        const shop = superShops.find((s) => s.id === openBtn.dataset.supOpen);
+        if (!shop) return;
+        saveSession({
+          mode: 'shop',
+          fromSuper: true,
+          shop,
+          user: { id: `super_${shop.id}`, name: 'Super-Admin', role: 'admin' },
+        });
+        activeView = 'dash';
+        showShell('shop');
+        applyShopPermissions();
+        await loadShopData();
+      } else if (ext) {
+        await sbFetch(`saas_shops?id=eq.${encodeURIComponent(ext.dataset.supExt)}`, { method: 'PATCH', body: JSON.stringify({ expires_at: addDaysISO(30), active: true }) });
+        toast('Obuna +30 kunga uzaytirildi!');
+        loadSuperShops();
+      } else if (tog) {
+        const nextAct = tog.dataset.act !== '1';
+        await sbFetch(`saas_shops?id=eq.${encodeURIComponent(tog.dataset.supTog)}`, { method: 'PATCH', body: JSON.stringify({ active: nextAct }) });
+        toast(nextAct ? 'Magazin ochildi!' : 'Magazin bloklandi!');
+        loadSuperShops();
+      } else if (del && confirm('Bu magazin va uning barcha ma’lumotlarini o‘chirasizmi?')) {
+        await sbFetch(`saas_shops?id=eq.${encodeURIComponent(del.dataset.supDel)}`, { method: 'DELETE' });
+        toast('Magazin o‘chirildi');
+        loadSuperShops();
+      }
+    });
+
+    // Shop Nav & Logout (or return to Super-Admin)
+    document.querySelectorAll('#shopShell .nav-btn').forEach((b) => b.addEventListener('click', () => switchShopView(b.dataset.view)));
+    $('shLogoutBtn').addEventListener('click', async () => {
+      if (session?.fromSuper) {
+        saveSession({ mode: 'super', user: { name: 'Super-Admin', role: 'super' } });
+        cart = [];
+        showShell('super');
+        await loadSuperShops();
+        return;
+      }
+      if (confirm('Tizimdan chiqasizmi?')) { saveSession(null); cart = []; showShell('auth'); }
+    });
+    $('shSyncBtn').addEventListener('click', loadShopData);
+
+    // Sell POS events
+    $('shSearch').addEventListener('input', (e) => { searchQ = e.target.value; renderSellView(); });
+    $('shProdGrid').addEventListener('click', (e) => {
+      const inc = e.target.closest('[data-pinc]');
+      const dec = e.target.closest('[data-pdec]');
+      if (e.target.closest('[data-pqty]') || e.target.closest('[data-pamt]')) return;
+      if (inc) { const id = inc.dataset.pinc; const ex = cart.find((c) => c.id === id); setCartQty(id, (ex ? ex.qty : 0) + 1); renderSellView(); }
+      if (dec) { const id = dec.dataset.pdec; const ex = cart.find((c) => c.id === id); if (ex) setCartQty(id, ex.qty - 1); renderSellView(); }
+    });
+    $('shProdGrid').addEventListener('input', (e) => {
+      const qInp = e.target.closest('[data-pqty]');
+      const aInp = e.target.closest('[data-pamt]');
+      if (qInp) {
+        const pid = qInp.dataset.pqty;
+        const qty = Math.max(0, Number(qInp.value) || 0);
+        setCartQty(pid, qty);
+        const p = shopData.products.find((x) => x.id === pid);
+        const card = qInp.closest('.prod-card');
+        if (card) {
+          card.classList.toggle('in-cart', qty > 0);
+          const amtBox = card.querySelector('[data-pamt]');
+          if (amtBox && p) amtBox.value = qty > 0 ? Math.round(qty * Number(p.price)) : '';
+        }
+        refreshCartSidebar();
+        return;
+      }
+      if (aInp) {
+        const pid = aInp.dataset.pamt;
+        const p = shopData.products.find((x) => x.id === pid);
+        if (!p || !(Number(p.price) > 0)) return;
+        const amt = Math.max(0, Number(aInp.value) || 0);
+        const qty = amt > 0 ? Number((amt / Number(p.price)).toFixed(3)) : 0;
+        setCartQty(pid, qty);
+        const card = aInp.closest('.prod-card');
+        if (card) {
+          card.classList.toggle('in-cart', qty > 0);
+          const qtyBox = card.querySelector('[data-pqty]');
+          if (qtyBox) qtyBox.value = qty > 0 ? qty : '';
+        }
+        refreshCartSidebar();
+      }
+    });
+    $('shClearCart').addEventListener('click', () => { cart = []; renderSellView(); });
+
+    $('shOpenReceipt').addEventListener('click', () => {
+      const tot = getRawCartTotal();
+      $('rcpPaper').innerHTML = `<div style="text-align:center;font-weight:900;">${escapeHtml(session.shop.name.toUpperCase())}</div><hr class="rcp-hr"/>` +
+        cart.map((c) => `<div class="rcp-r"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('') +
+        `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(tot)}</span></div>`;
+      $('rcpDiscPct').value = '';
+      $('rcpFinalIn').value = tot;
+      $('rcpPaidIn').value = $('shPayMethod').value === 'debt' ? 0 : tot;
+      $('rcpCustIn').value = $('shCustomer').value.trim();
+      $('rcpPhoneIn').value = $('shPhone').value.trim();
+      updateRcpCalc();
+      $('rcpModal').hidden = false;
+    });
+    $('rcpDiscPct').addEventListener('input', syncRcpFromPct);
+    $('rcpFinalIn').addEventListener('input', syncRcpFromFinal);
+    $('rcpPaidIn').addEventListener('input', updateRcpCalc);
+
+    $('rcpConfirmBtn').addEventListener('click', async () => {
+      const rawTotal = getRawCartTotal();
+      const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
+      const discAmt = Math.max(0, rawTotal - finalTotal);
+      const discPct = rawTotal > 0 ? Math.round((discAmt / rawTotal) * 10000) / 100 : 0;
+      const paid = Math.max(0, Math.min(finalTotal, Number($('rcpPaidIn').value) || 0));
+      const debt = Math.max(0, finalTotal - paid);
+      const customer = $('rcpCustIn').value.trim() || $('shCustomer').value.trim();
+      const phone = $('rcpPhoneIn').value.trim() || $('shPhone').value.trim();
+      if (debt > 0 && (!customer || phone.replace(/\D/g, '').length < 7)) {
+        toast('Nasiya uchun ism va telefon shart!', true);
+        return;
+      }
+      const rcpNo = uid('rcp');
+      const nowISO = new Date().toISOString();
+      const dateStr = todayISO();
+      const summary = cart.map((c) => `${c.name} (${c.qty})`).join(', ');
+      const discNote = discAmt > 0 ? `Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : '';
+
+      // Distribute discounted total across line items so SUM(item.total) === finalTotal
+      let remainingFinal = finalTotal;
+      for (let i = 0; i < cart.length; i++) {
+        const c = cart[i];
+        const lineRaw = Math.round(c.qty * c.price);
+        let lineTotal;
+        if (i === cart.length - 1) {
+          lineTotal = Math.max(0, remainingFinal);
+        } else {
+          lineTotal = rawTotal > 0 ? Math.round((lineRaw / rawTotal) * finalTotal) : 0;
+          remainingFinal -= lineTotal;
+        }
+        const prod = shopData.products.find((p) => p.id === c.id);
+        if (prod) {
+          prod.stock = Math.max(0, Number((Number(prod.stock) - c.qty).toFixed(2)));
+          sbFetch(`saas_products?id=eq.${encodeURIComponent(prod.id)}`, { method: 'PATCH', body: JSON.stringify({ stock: prod.stock }) }).catch(() => {});
+        }
+        await sbFetch('saas_income', {
+          method: 'POST', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: c.id,
+            product_name: c.name, unit: c.unit, qty: c.qty, price: c.price, total: lineTotal,
+            paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
+            method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
+            date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
+            seller_id: session.user.id, seller_name: session.user.name,
+          }),
+        });
+      }
+      if (debt > 0) {
+        await sbFetch('saas_debts', {
+          method: 'POST', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            id: uid('dbt'), shop_id: session.shop.id, receipt_no: rcpNo, customer, phone,
+            items_summary: summary, total: finalTotal, paid, remaining: debt, date: dateStr, sold_at: nowISO,
+            seller_id: session.user.id, seller_name: session.user.name, note: discNote,
+            payments: paid > 0 ? [{ amount: paid, date: dateStr, time: nowISO, by: session.user.name }] : [],
+          }),
+        });
+      }
+      cart = [];
+      $('shCustomer').value = '';
+      $('shPhone').value = '';
+      $('rcpModal').hidden = true;
+      toast(debt > 0 ? `Saqlandi! Naqd: ${formatMoney(paid)}, Nasiya: ${formatMoney(debt)}` : 'Sotuv saqlandi!');
+      await loadShopData();
+    });
+
+    // Debt Payoff (any seller in that shop!)
+    $('shDebtsBody').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pay-d]');
+      if (!btn) return;
+      const d = shopData.debts.find((x) => x.id === btn.dataset.payD);
+      if (!d) return;
+      $('payDebtId').value = d.id;
+      $('payInfo').textContent = `${d.customer} (${d.phone || '—'}) — qoldiq: ${formatMoney(d.remaining)}`;
+      $('payAmt').value = d.remaining;
+      $('payModal').hidden = false;
+    });
+    $('payForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const d = shopData.debts.find((x) => x.id === $('payDebtId').value);
+      if (!d) return;
+      const amt = Math.min(Number(d.remaining) || 0, Math.max(0, Number($('payAmt').value) || 0));
+      if (!(amt > 0)) return;
+      const nowISO = new Date().toISOString();
+      const newPaid = Number(d.paid || 0) + amt;
+      const newRem = Math.max(0, Number(d.total || 0) - newPaid);
+      const pays = [...(Array.isArray(d.payments) ? d.payments : []), { amount: amt, date: todayISO(), time: nowISO, by: session.user.name }];
+      // Update debt in-place; do NOT insert a separate row into saas_income
+      await sbFetch(`saas_debts?id=eq.${encodeURIComponent(d.id)}`, { method: 'PATCH', body: JSON.stringify({ paid: newPaid, remaining: newRem, payments: pays }) });
+      $('payModal').hidden = true;
+      toast(newRem <= 0 ? `Nasiya yechildi (${session.user.name})!` : `${formatMoney(amt)} yechildi!`);
+      await loadShopData();
+    });
+
+    // Buy (Expenses)
+    $('shBuyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const qty = Number($('buyQty').value) || 0;
+      const price = Number($('buyPrice').value) || 0;
+      await sbFetch('saas_expenses', {
+        method: 'POST', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          id: uid('exp'), shop_id: session.shop.id, name: $('buyName').value.trim(), qty,
+          unit: $('buyUnit').value.trim() || 'dona', price, total: Math.round(qty * price),
+          date: todayISO(), supplier: $('buySupplier').value.trim(), user_name: session.user.name,
+        }),
+      });
+      $('shBuyForm').reset();
+      $('buyQty').value = 1;
+      $('buyUnit').value = 'dona';
+      toast('Xarid saqlandi!');
+      await loadShopData();
+    });
+
+    // Staff
+    $('shAddStaffForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pass = $('stPass').value;
+      if (pass.length < 8) { toast('Parol kamida 8 ta belgi bo‘lsin!', true); return; }
+      await sbFetch('saas_staff', {
+        method: 'POST', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ id: uid('st'), shop_id: session.shop.id, name: $('stName').value.trim(), role: 'seller', password: pass, active: true }),
+      });
+      $('shAddStaffForm').reset();
+      toast('Sotuvchi qo‘shildi!');
+      await loadShopData();
+    });
+    $('shStaffBody').addEventListener('click', async (e) => {
+      const edit = e.target.closest('[data-edit-st]');
+      const del = e.target.closest('[data-del-st]');
+      if (edit) {
+        const st = shopData.staff.find((x) => x.id === edit.dataset.editSt);
+        if (!st) return;
+        $('editStId').value = st.id;
+        $('editStName').value = st.name || '';
+        $('editStPass').value = '';
+        $('editStActive').value = st.active ? '1' : '0';
+        $('editStaffModal').hidden = false;
+        return;
+      }
+      if (!del || !confirm('Sotuvchini o‘chirasizmi?')) return;
+      await sbFetch(`saas_staff?id=eq.${encodeURIComponent(del.dataset.delSt)}`, { method: 'DELETE' });
+      await loadShopData();
+    });
+    $('editStaffForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = $('editStId').value;
+      const name = $('editStName').value.trim();
+      const pass = $('editStPass').value;
+      const active = $('editStActive').value === '1';
+      if (!name) return;
+      if (pass && pass.length < 8) {
+        toast('Parol kamida 8 ta belgi bo‘lsin!', true);
+        return;
+      }
+      const patch = { name, active };
+      if (pass) patch.password = pass;
+      await sbFetch(`saas_staff?id=eq.${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+      $('editStaffModal').hidden = true;
+      toast('Xodim ma’lumotlari yangilandi!');
+      await loadShopData();
+    });
+
+    // Products
+    $('shAddProdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await sbFetch('saas_products', {
+        method: 'POST', headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          id: uid('pr'), shop_id: session.shop.id, emoji: $('prEmoji').value.trim() || '📦',
+          name: $('prName').value.trim(), category: $('prCat').value.trim() || 'Umumiy',
+          unit: $('prUnit').value.trim() || 'dona', price: Number($('prPrice').value) || 0, stock: Number($('prStock').value) || 0,
+        }),
+      });
+      $('shAddProdForm').reset();
+      $('prEmoji').value = '📦';
+      $('prCat').value = 'Umumiy';
+      $('prUnit').value = 'dona';
+      toast('Mahsulot qo‘shildi!');
+      await loadShopData();
+    });
+    // Auto-select "Umumiy" in Kategoriya input so typing replaces it immediately
+    if ($('prCat')) {
+      const selCat = (e) => {
+        if (e.target.value === 'Umumiy') {
+          setTimeout(() => e.target.select(), 0);
+        }
+      };
+      $('prCat').addEventListener('focus', selCat);
+      $('prCat').addEventListener('click', selCat);
+    }
+
+    // Category select in Ombor
+    if ($('shStockCatSel')) {
+      $('shStockCatSel').addEventListener('change', (e) => {
+        stockCat = e.target.value;
+        renderShopActive();
+      });
+    }
+
+    // Category chips & Report date filters & Print receipt
+    if ($('shCatChips')) {
+      $('shCatChips').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-cat]');
+        if (!b) return;
+        activeCat = b.dataset.cat;
+        renderSellView();
+      });
+    }
+    document.querySelectorAll('[data-rfilt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        reportRange = btn.dataset.rfilt;
+        reportFrom = '';
+        reportTo = '';
+        if ($('rDateFrom')) $('rDateFrom').value = '';
+        if ($('rDateTo')) $('rDateTo').value = '';
+        document.querySelectorAll('[data-rfilt]').forEach((x) => {
+          x.classList.toggle('btn-primary', x === btn);
+          x.classList.toggle('btn-outline', x !== btn);
+        });
+        renderShopActive();
+      });
+    });
+    if ($('rDateFrom')) $('rDateFrom').addEventListener('change', (e) => { reportFrom = e.target.value; reportRange = 'custom'; renderShopActive(); });
+    if ($('rDateTo')) $('rDateTo').addEventListener('change', (e) => { reportTo = e.target.value; reportRange = 'custom'; renderShopActive(); });
+    if ($('rcpPrintBtn')) {
+      $('rcpPrintBtn').addEventListener('click', () => {
+        const rawTotal = getRawCartTotal();
+        const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
+        const discAmt = Math.max(0, rawTotal - finalTotal);
+        const paid = Math.max(0, Math.min(finalTotal, Number($('rcpPaidIn').value) || 0));
+        const debt = Math.max(0, finalTotal - paid);
+        const cust = $('rcpCustIn').value.trim() || $('shCustomer').value.trim();
+        const w = window.open('', '_blank', 'width=340,height=520');
+        if (!w) { toast('Brauzer chop oynasini blokladi', true); return; }
+        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Chek</title><style>body{font-family:monospace;font-size:12px;width:280px;margin:0 auto;padding:8px;}h3{text-align:center;margin:4px 0;}hr{border:none;border-top:1px dashed #333;margin:6px 0;}.r{display:flex;justify-content:space-between;margin:3px 0;}</style></head><body><h3>${escapeHtml(session.shop.name.toUpperCase())}</h3><div style="text-align:center;">${formatDateTime(new Date().toISOString())}</div>${cust ? `<div style="text-align:center;">Mijoz: ${escapeHtml(cust)}</div>` : ''}<hr/>${cart.map((c) => `<div class="r"><span>${escapeHtml(c.name)} x${c.qty}</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')}<hr/>${discAmt > 0 ? `<div class="r"><span>Asosiy:</span><span>${formatMoney(rawTotal)}</span></div><div class="r"><span>Chegirma:</span><span>−${formatMoney(discAmt)}</span></div>` : ''}<div class="r" style="font-size:14px;"><strong>JAMI:</strong><strong>${formatMoney(finalTotal)}</strong></div><div class="r"><span>To‘landi:</span><span>${formatMoney(paid)}</span></div>${debt > 0 ? `<div class="r"><strong>Nasiya:</strong><strong>${formatMoney(debt)}</strong></div>` : ''}<hr/><div style="text-align:center;">Xaridingiz uchun rahmat!</div><script>window.print();setTimeout(()=>window.close(),300);</script></body></html>`);
+        w.document.close();
+      });
+    }
+
+    $('shSetProdsBody').addEventListener('click', async (e) => {
+      const addBtn = e.target.closest('[data-add-pr]');
+      const editBtn = e.target.closest('[data-edit-pr]');
+      const del = e.target.closest('[data-del-pr]');
+      if (addBtn) {
+        const p = shopData.products.find((x) => x.id === addBtn.dataset.addPr);
+        if (!p) return;
+        const val = prompt(`${p.name} — nechta (${p.unit}) kirim qilinsin?`, '10');
+        const qty = Number(val);
+        if (!(qty > 0)) return;
+        const newStock = Number((Number(p.stock || 0) + qty).toFixed(2));
+        await sbFetch(`saas_products?id=eq.${encodeURIComponent(p.id)}`, { method: 'PATCH', body: JSON.stringify({ stock: newStock }) });
+        toast(`${p.name}: +${qty} ${p.unit} qo‘shildi!`);
+        await loadShopData();
+        return;
+      }
+      if (editBtn) {
+        const p = shopData.products.find((x) => x.id === editBtn.dataset.editPr);
+        if (!p) return;
+        $('editPrId').value = p.id;
+        $('editPrEmoji').value = p.emoji || '📦';
+        $('editPrName').value = p.name || '';
+        $('editPrCat').value = p.category || 'Umumiy';
+        $('editPrUnit').value = p.unit || 'dona';
+        $('editPrPrice').value = p.price ?? 0;
+        $('editPrStock').value = p.stock ?? 0;
+        $('editProdModal').hidden = false;
+        return;
+      }
+      if (!del || !confirm('Mahsulotni o‘chirasizmi?')) return;
+      await sbFetch(`saas_products?id=eq.${encodeURIComponent(del.dataset.delPr)}`, { method: 'DELETE' });
+      await loadShopData();
+    });
+    if ($('editProdForm')) {
+      $('editProdForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = $('editPrId').value;
+        const patch = {
+          emoji: $('editPrEmoji').value.trim() || '📦',
+          name: $('editPrName').value.trim(),
+          category: $('editPrCat').value.trim() || 'Umumiy',
+          unit: $('editPrUnit').value.trim() || 'dona',
+          price: Number($('editPrPrice').value) || 0,
+          stock: Math.max(0, Number($('editPrStock').value) || 0),
+        };
+        if (!patch.name) return;
+        await sbFetch(`saas_products?id=eq.${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+        $('editProdModal').hidden = true;
+        toast('Mahsulot yangilandi!');
+        await loadShopData();
+      });
+    }
+  }
+
+  // Init
+  bindEvents();
+  if (session?.mode === 'super') {
+    showShell('super');
+    loadSuperShops();
+  } else if (session?.mode === 'shop' && session.shop) {
+    showShell('shop');
+    applyShopPermissions();
+    loadShopData();
+  } else {
+    showShell('auth');
+  }
+})();

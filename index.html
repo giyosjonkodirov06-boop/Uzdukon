@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>UzDokon SaaS — Ko‘p Magazinli Boshqaruv Tizimi</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-fx" aria-hidden="true"></div>
+
+  <!-- ================= UNIFIED AUTH / REGISTER / SUPER-ADMIN LOGIN ================= -->
+  <div class="auth-screen" id="authScreen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="./icon.svg" alt="UzDokon SaaS" />
+        <div>
+          <h1>UzDokon SaaS</h1>
+          <p>Yagona bulut savdo va ombor tizimi</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs" style="grid-template-columns:1fr 1fr;">
+        <button type="button" class="auth-tab active" data-atab="login">🔐 Kirish</button>
+        <button type="button" class="auth-tab" data-atab="register">➕ Ro‘yxatdan o‘tish</button>
+      </div>
+
+      <!-- 1. UNIFIED LOGIN (Magazin egasi / Sotuvchi / Super-Admin) -->
+      <form id="shopLoginForm" class="form-stack">
+        <label class="field">
+          <span>Login</span>
+          <input type="text" id="loginUser" class="input" placeholder="Login" autocomplete="username" />
+        </label>
+        <label class="field">
+          <span>Parol</span>
+          <input type="password" id="loginPass" class="input" placeholder="••••••••" autocomplete="current-password" required />
+        </label>
+        <div class="err-msg" id="loginErr"></div>
+        <button type="submit" class="btn btn-primary w-full">Tizimga kirish</button>
+      </form>
+
+      <!-- 2. NEW SHOP REGISTRATION (Simplified: Login, Password, Confirm Password, Telegram OTP) -->
+      <div id="registerWrap" hidden>
+        <form id="regFormStep1" class="form-stack">
+          <label class="field">
+            <span>Login</span>
+            <input type="text" id="regOwnerLogin" class="input" placeholder="Login" required />
+          </label>
+          <label class="field">
+            <span>Parol (min 8 belgi)</span>
+            <input type="password" id="regOwnerPass" class="input" placeholder="••••••••" minlength="8" required />
+          </label>
+          <label class="field">
+            <span>Parolni tasdiqlash</span>
+            <input type="password" id="regOwnerPass2" class="input" placeholder="••••••••" minlength="8" required />
+          </label>
+          <div class="err-msg" id="regErr1"></div>
+          <button type="submit" class="btn btn-income w-full">Davom etish →</button>
+        </form>
+
+        <form id="regFormStep2" class="form-stack" hidden>
+          <a id="regTgDeepLink" href="#" target="_blank" rel="noopener" class="btn btn-primary w-full" style="text-decoration:none;">
+            📲 Telegramdan kodni olish
+          </a>
+          <div class="otp-box" id="regOtpInfo" hidden></div>
+          <label class="field">
+            <span>Tasdiqlash kodi</span>
+            <input type="text" id="regOtpInput" class="input" placeholder="____" maxlength="4" inputmode="numeric" style="text-align:center;font-size:20px;letter-spacing:0.3em;font-weight:900;" required />
+          </label>
+          <div class="err-msg" id="regErr2"></div>
+          <button type="submit" class="btn btn-income w-full">✅ Tasdiqlash</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= SUPER-ADMIN SHELL ================= -->
+  <div class="app-shell" id="superShell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="./icon.svg" alt="Super-Admin" />
+        <div>
+          <div class="brand-name" style="color:var(--gold);">SUPER-ADMIN</div>
+          <div class="brand-sub">Barcha magazinlar</div>
+        </div>
+      </div>
+      <nav class="nav-list">
+        <button type="button" class="nav-btn active">🏪 Magazinlar</button>
+      </nav>
+      <button type="button" class="user-box" id="superLogoutBtn">
+        <span style="font-size:20px;">👑</span>
+        <div>
+          <strong>Super-Admin</strong>
+          <span>Chiqish ↪</span>
+        </div>
+      </button>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div>
+          <h1>Magazinlar boshqaruvi</h1>
+          <p>Ro‘yxatdan o‘tgan barcha magazinlar, obuna muddati va holati</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="superRefreshBtn">🔄 Yangilash</button>
+      </header>
+
+      <main class="content">
+        <div class="kpi-grid">
+          <div class="kpi blue"><span>Jami magazinlar</span><strong id="supTotalShops">0</strong></div>
+          <div class="kpi green"><span>Faol magazinlar</span><strong id="supActiveShops">0</strong></div>
+          <div class="kpi red"><span>Bloklangan</span><strong id="supBlockedShops">0</strong></div>
+          <div class="kpi gold"><span>Umumiy savdo</span><strong id="supTotalIncome">0 so‘m</strong></div>
+        </div>
+
+        <article class="card">
+          <div class="card-head"><h2>Ro‘yxatdagi magazinlar</h2></div>
+          <div class="table-wrap">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th>Magazin</th>
+                  <th>Kodi</th>
+                  <th>Egasi / Login</th>
+                  <th>Telefon</th>
+                  <th>Obuna muddati</th>
+                  <th>Holat</th>
+                  <th>Amallar</th>
+                </tr>
+              </thead>
+              <tbody id="superShopsBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= SHOP APP SHELL (OWNER ADMIN & SELLERS) ================= -->
+  <div class="app-shell" id="shopShell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="./icon.svg" alt="Magazin" />
+        <div>
+          <div class="brand-name" id="shBrandName">MAGAZIN</div>
+          <div class="brand-sub" id="shBrandCode">kod</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button type="button" class="nav-btn active" data-view="dash" id="shNavDash">🏠 Bosh sahifa</button>
+        <button type="button" class="nav-btn" data-view="sell">🛒 Kirim (Sotuv)</button>
+        <button type="button" class="nav-btn" data-view="buy" id="shNavBuy">⬇️ Chiqim (Xarid)</button>
+        <button type="button" class="nav-btn" data-view="stock">📦 Ombor</button>
+        <button type="button" class="nav-btn" data-view="debts">📝 Nasiya <span class="nav-badge" id="shDebtBadge" hidden>0</span></button>
+        <button type="button" class="nav-btn" data-view="reports" id="shNavReports">📊 Hisobot</button>
+        <button type="button" class="nav-btn" data-view="staff" id="shNavStaff">👥 Xodimlar</button>
+        <button type="button" class="nav-btn" data-view="settings" id="shNavSettings">⚙️ Sozlash</button>
+      </nav>
+
+      <button type="button" class="user-box" id="shLogoutBtn">
+        <span style="font-size:20px;" id="shUserIco">👑</span>
+        <div>
+          <strong id="shUserName">Admin</strong>
+          <span id="shUserRole">Chiqish ↪</span>
+        </div>
+      </button>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div>
+          <h1 id="shTitle">Bosh sahifa</h1>
+          <p id="shSub">Bugungi holat</p>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="shSyncBtn">🔄 Yangilash</button>
+      </header>
+
+      <main class="content">
+        <!-- DASHBOARD -->
+        <section class="view active" id="view-dash">
+          <div class="kpi-grid">
+            <div class="kpi green"><span>Bugungi kirim</span><strong id="dInc">0 so‘m</strong></div>
+            <div class="kpi red" id="dExpCard"><span>Bugungi chiqim</span><strong id="dExp">0 so‘m</strong></div>
+            <div class="kpi gold" id="dProfCard"><span>Sof foyda</span><strong id="dProf">0 so‘m</strong></div>
+            <div class="kpi blue"><span>Ombordagi tovar</span><strong id="dStock">0</strong></div>
+          </div>
+          <article class="card">
+            <div class="card-head"><h2>Oxirgi sotuvlar (1 mijoz = 1 bo‘lak)</h2></div>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Vaqt</th><th>Mijoz</th><th style="text-align:center;">Chek</th><th>Jami</th><th>Naqd</th><th>Nasiya</th></tr></thead><tbody id="dRecentBody"></tbody></table></div>
+          </article>
+        </section>
+
+        <!-- SELL (POS + CART) -->
+        <section class="view" id="view-sell">
+          <div class="pos-grid">
+            <div class="card">
+              <div class="card-head">
+                <h2>Mahsulotlar</h2>
+                <input type="search" id="shSearch" class="input" style="max-width:220px;" placeholder="🔍 Qidirish..." />
+              </div>
+              <div id="shCatChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
+              <div class="prod-grid" id="shProdGrid"></div>
+            </div>
+            <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="card-head" style="margin:0;"><h2>Savat</h2><button type="button" class="btn btn-outline btn-sm" id="shClearCart">Tozalash</button></div>
+              <div class="cart-list" id="shCartList"></div>
+              <select id="shPayMethod" class="input">
+                <option value="cash">💵 Naqd</option>
+                <option value="card">💳 Karta</option>
+                <option value="transfer">🏦 O‘tkazma</option>
+                <option value="debt">📝 Nasiya</option>
+              </select>
+              <input type="text" id="shCustomer" class="input" placeholder="Mijoz ismi (nasiyada shart)" />
+              <input type="tel" id="shPhone" class="input" placeholder="+998 __-___-__-__" maxlength="17" />
+              <div style="display:flex;justify-content:space-between;font-size:17px;font-weight:900;">
+                <span>Jami:</span><span id="shCartTotal" style="color:var(--income-l);">0 so‘m</span>
+              </div>
+              <button type="button" class="btn btn-income w-full" id="shOpenReceipt" disabled>🧾 Hisob (Chek)</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- BUY (EXPENSES — ADMIN) -->
+        <section class="view" id="view-buy">
+          <article class="card">
+            <div class="card-head"><h2>Chiqim (Tovar / Xomashyo olish)</h2></div>
+            <form id="shBuyForm" class="form-grid">
+              <label class="field"><span>Nomi</span><input type="text" id="buyName" class="input" required /></label>
+              <label class="field"><span>Soni</span><input type="number" id="buyQty" class="input" min="0.1" step="any" value="1" required /></label>
+              <label class="field">
+                <span>Birlik</span>
+                <select id="buyUnit" class="input">
+                  <option value="dona">dona</option>
+                  <option value="m">m (metr)</option>
+                  <option value="sm">sm</option>
+                  <option value="kg">kg</option>
+                  <option value="g">g (gramm)</option>
+                  <option value="litr">litr</option>
+                  <option value="kv.m">kv.m</option>
+                  <option value="rulon">rulon</option>
+                  <option value="qop">qop</option>
+                  <option value="quti">quti</option>
+                  <option value="to‘plam">to‘plam</option>
+                  <option value="juft">juft</option>
+                </select>
+              </label>
+              <label class="field"><span>Narxi</span><input type="number" id="buyPrice" class="input" min="0" step="any" placeholder="so‘m" required /></label>
+              <label class="field"><span>Yetkazib beruvchi</span><input type="text" id="buySupplier" class="input" /></label>
+              <button type="submit" class="btn btn-danger">💾 Saqlash</button>
+            </form>
+          </article>
+          <article class="card">
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sana</th><th>Nomi</th><th>Soni</th><th>Narxi</th><th>Jami</th><th>Kim</th></tr></thead><tbody id="shBuyBody"></tbody></table></div>
+          </article>
+        </section>
+
+        <!-- WAREHOUSE -->
+        <section class="view" id="view-stock">
+          <div id="shStockAdminWrap" class="form-stack" style="gap:14px;">
+            <article class="card">
+              <div class="card-head"><h2>➕ Yangi mahsulot qo‘shish</h2></div>
+              <form id="shAddProdForm" class="form-grid">
+                <label class="field">
+                  <span>Emoji tanlang</span>
+                  <select id="prEmoji" class="input" style="font-size:20px;text-align:center;">
+                    <option value="📦">📦</option>
+                    <option value="🛠️">🛠️</option>
+                    <option value="🔩">🔩</option>
+                    <option value="🪛">🪛</option>
+                    <option value="🪣">🪣</option>
+                    <option value="🧱">🧱</option>
+                    <option value="🏗️">🏗️</option>
+                    <option value="⚡">⚡</option>
+                    <option value="💡">💡</option>
+                    <option value="🔥">🔥</option>
+                    <option value="💧">💧</option>
+                    <option value="🎨">🎨</option>
+                    <option value="🧴">🧴</option>
+                    <option value="📏">📏</option>
+                    <option value="🛒">🛒</option>
+                    <option value="🍎">🍎</option>
+                    <option value="🥤">🥤</option>
+                    <option value="🍞">🍞</option>
+                    <option value="👕">👕</option>
+                    <option value="👟">👟</option>
+                  </select>
+                </label>
+                <label class="field"><span>Nomi</span><input type="text" id="prName" class="input" required /></label>
+                <label class="field"><span>Kategoriya</span><input type="text" id="prCat" class="input" list="prCatList" value="Umumiy" autocomplete="off" required /></label>
+                <datalist id="prCatList"></datalist>
+                <label class="field">
+                  <span>Birlik</span>
+                  <select id="prUnit" class="input">
+                    <option value="dona">dona</option>
+                    <option value="m">m (metr)</option>
+                    <option value="sm">sm</option>
+                    <option value="kg">kg</option>
+                    <option value="g">g (gramm)</option>
+                    <option value="litr">litr</option>
+                    <option value="kv.m">kv.m</option>
+                    <option value="rulon">rulon</option>
+                    <option value="qop">qop</option>
+                    <option value="quti">quti</option>
+                    <option value="to‘plam">to‘plam</option>
+                    <option value="juft">juft</option>
+                  </select>
+                </label>
+                <label class="field"><span>Narxi</span><input type="number" id="prPrice" class="input" min="0" step="any" required /></label>
+                <label class="field"><span>Soni (ombor)</span><input type="number" id="prStock" class="input" min="0" step="any" value="0" /></label>
+                <button type="submit" class="btn btn-primary">+ Qo‘shish</button>
+              </form>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h2>Mahsulotlar ro‘yxati</h2>
+              </div>
+              <div class="table-wrap"><table class="tbl"><thead><tr><th>Emoji</th><th>Nomi</th><th>Kategoriya</th><th>Narx</th><th>Qoldiq</th><th>Amal</th></tr></thead><tbody id="shSetProdsBody"></tbody></table></div>
+            </article>
+          </div>
+          <article class="card">
+            <div class="card-head">
+              <h2>Ombordagi mahsulotlar</h2>
+              <select id="shStockCatSel" class="input" style="max-width:240px;">
+                <option value="__none__">— Kategoriyani tanlang —</option>
+              </select>
+            </div>
+            <div class="prod-grid" id="shStockGrid" style="max-height:none;"></div>
+          </article>
+        </section>
+
+        <!-- NASIYA (ALL SELLERS SEE OPEN DEBTS & CAN SETTLE) -->
+        <section class="view" id="view-debts">
+          <article class="card">
+            <div class="card-head"><h2>📝 Nasiyasi bor mijozlar</h2><strong id="shOpenDebtSum" style="color:var(--expense-l);">0 so‘m</strong></div>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Vaqt</th><th>Mijoz</th><th>Telefon</th><th>Mahsulotlar</th><th>Naqd</th><th>Nasiya</th><th>Amal</th></tr></thead><tbody id="shDebtsBody"></tbody></table></div>
+          </article>
+        </section>
+
+        <!-- REPORTS (ADMIN: all shop, SELLER: only own sales + settled debts) -->
+        <section class="view" id="view-reports">
+          <article class="card" style="padding:12px 14px;">
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                <button type="button" class="btn btn-primary btn-sm" data-rfilt="all">Hammasi</button>
+                <button type="button" class="btn btn-outline btn-sm" data-rfilt="today">Bugun</button>
+                <button type="button" class="btn btn-outline btn-sm" data-rfilt="week">Shu hafta</button>
+                <button type="button" class="btn btn-outline btn-sm" data-rfilt="month">Shu oy</button>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                <input type="date" id="rDateFrom" class="input" style="width:auto;padding:6px 8px;font-size:12.5px;" />
+                <span class="muted">—</span>
+                <input type="date" id="rDateTo" class="input" style="width:auto;padding:6px 8px;font-size:12.5px;" />
+                <button type="button" class="btn btn-gold btn-sm" id="shExportCsvBtn">📥 Excel (CSV)</button>
+              </div>
+            </div>
+          </article>
+          <div class="kpi-grid">
+            <div class="kpi green"><span id="rIncLbl">Jami kirim</span><strong id="rInc">0 so‘m</strong></div>
+            <div class="kpi red" id="rExpCard"><span>Jami chiqim</span><strong id="rExp">0 so‘m</strong></div>
+            <div class="kpi gold" id="rProfCard"><span>Sof foyda</span><strong id="rProf">0 so‘m</strong></div>
+            <div class="kpi red"><span id="rDebtLbl">Ochiq nasiya</span><strong id="rDebt">0 so‘m</strong></div>
+          </div>
+          <article class="card" id="rSellerSummaryCard">
+            <div class="card-head"><h2>👥 Sotuvchilar bo‘yicha jami</h2></div>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sotuvchi</th><th>Cheklar</th><th>Jami savdo</th><th>Naqd tushgan</th><th>Ochiq nasiya</th></tr></thead><tbody id="rSellerSummaryBody"></tbody></table></div>
+          </article>
+          <article class="card">
+            <div class="card-head"><h2 id="rDetailTitle">Sotuvchilar bo‘yicha batafsil (1 mijoz = 1 bo‘lak)</h2></div>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sana / Vaqt</th><th>Sotuvchi</th><th>Mijoz</th><th style="text-align:center;">Chek</th><th>Jami</th><th>Naqd</th><th>Nasiya</th></tr></thead><tbody id="rDetailBody"></tbody></table></div>
+          </article>
+        </section>
+
+        <!-- STAFF (ADMIN) -->
+        <section class="view" id="view-staff">
+          <article class="card">
+            <div class="card-head"><h2>Yangi sotuvchi qo‘shish (parol min 8 belgi)</h2></div>
+            <form id="shAddStaffForm" class="form-grid">
+              <label class="field"><span>Ismi (Login)</span><input type="text" id="stName" class="input" placeholder="Masalan: ali" required /></label>
+              <label class="field"><span>Parol (min 8 belgi)</span><input type="text" id="stPass" class="input" minlength="8" required /></label>
+              <button type="submit" class="btn btn-primary">+ Qo‘shish</button>
+            </form>
+          </article>
+          <article class="card">
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Ismi (Login)</th><th>Lavozim</th><th>Holat</th><th>Amal</th></tr></thead><tbody id="shStaffBody"></tbody></table></div>
+          </article>
+        </section>
+
+        <!-- SETTINGS (ADMIN) -->
+        <section class="view" id="view-settings">
+          <div class="two-col">
+            <article class="card">
+              <div class="card-head"><h2>🏪 Magazin sozlamalari</h2></div>
+              <form id="shSaveSettingsForm" class="form-stack">
+                <label class="field"><span>Magazin nomi</span><input type="text" id="setShopName" class="input" required /></label>
+                <label class="field"><span>Telefon raqam</span><input type="tel" id="setShopPhone" class="input" placeholder="+998 __-___-__-__" maxlength="17" /></label>
+                <label class="field"><span>Kam qoldiq chegarasi (dona)</span><input type="number" id="setLowStock" class="input" min="0" step="1" value="5" /></label>
+                <button type="submit" class="btn btn-income">💾 Saqlash</button>
+              </form>
+            </article>
+
+            <article class="card">
+              <div class="card-head"><h2>🔐 Admin login va parol</h2></div>
+              <form id="shSaveAdminCredForm" class="form-stack">
+                <label class="field"><span>Admin ismi</span><input type="text" id="setOwnerName" class="input" required /></label>
+                <label class="field"><span>Admin logini</span><input type="text" id="setOwnerLogin" class="input" required /></label>
+                <label class="field"><span>Yangi parol (min 8 belgi, o‘zgartirmasangiz bo‘sh qoldiring)</span><input type="password" id="setOwnerPass" class="input" placeholder="••••••••" /></label>
+                <button type="submit" class="btn btn-primary">🔑 Yangilash</button>
+              </form>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head"><h2>ℹ️ Obuna va tizim ma’lumotlari</h2></div>
+            <div class="form-stack" style="gap:8px;font-size:13.5px;">
+              <div style="display:flex;justify-content:space-between;"><span class="muted">Magazin kodi:</span><code id="setInfoCode">—</code></div>
+              <div style="display:flex;justify-content:space-between;"><span class="muted">Obuna tugash sanasi:</span><strong id="setInfoExpiry">—</strong></div>
+              <div style="display:flex;justify-content:space-between;"><span class="muted">Holat:</span><span class="badge ok" id="setInfoStatus">Faol</span></div>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- RECEIPT MODAL -->
+  <div class="modal-bg" id="rcpModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>🧾 Sotuv cheki</h3><button type="button" class="icon-close" data-close="rcpModal">×</button></div>
+      <div class="receipt-paper" id="rcpPaper"></div>
+      <div class="form-row">
+        <label class="field">
+          <span>Chegirma (%)</span>
+          <input type="number" id="rcpDiscPct" class="input" min="0" max="100" step="any" placeholder="0" style="text-align:right;font-weight:800;" />
+        </label>
+        <label class="field">
+          <span>Oladigan summa</span>
+          <input type="number" id="rcpFinalIn" class="input" min="0" step="any" style="text-align:right;font-weight:900;color:var(--gold);" />
+        </label>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:12.5px;" id="rcpDiscInfoRow" hidden>
+        <span class="muted">Chegirma summasi:</span>
+        <strong id="rcpDiscAmtText" style="color:var(--gold);">−0 so‘m</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <label class="muted" style="font-weight:700;">💵 Olingan pul:</label>
+        <input type="number" id="rcpPaidIn" class="input" style="max-width:150px;text-align:right;font-weight:900;" min="0" step="any" />
+      </div>
+      <div style="display:flex;justify-content:space-between;font-weight:800;">
+        <span>📝 Nasiya:</span><span id="rcpDebtCalc" style="color:var(--expense-l);">0 so‘m</span>
+      </div>
+      <div id="rcpDebtReq" class="form-stack" hidden>
+        <input type="text" id="rcpCustIn" class="input" placeholder="Mijoz ismi (shart, faqat harflar)" />
+        <input type="tel" id="rcpPhoneIn" class="input" placeholder="+998 __-___-__-__" maxlength="17" />
+      </div>
+      <div class="form-row" style="grid-template-columns:1fr 1fr 1fr;">
+        <button type="button" class="btn btn-outline" data-close="rcpModal">Bekor</button>
+        <button type="button" class="btn btn-primary" id="rcpPrintBtn">🖨 Chop</button>
+        <button type="button" class="btn btn-income" id="rcpConfirmBtn">✅ Sotish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DEBT PAYOFF MODAL -->
+  <div class="modal-bg" id="payModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>💵 Nasiya yechish</h3><button type="button" class="icon-close" data-close="payModal">×</button></div>
+      <form id="payForm" class="form-stack">
+        <input type="hidden" id="payDebtId" />
+        <div id="payInfo" class="muted" style="color:var(--text);"></div>
+        <label class="field"><span>Bergan summa (so‘m)</span><input type="number" id="payAmt" class="input" min="1" step="any" required /></label>
+        <div class="form-row">
+          <button type="button" class="btn btn-outline" data-close="payModal">Bekor</button>
+          <button type="submit" class="btn btn-income">✅ Yechish</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- EDIT STAFF MODAL -->
+  <div class="modal-bg" id="editStaffModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>✏️ Xodimni tahrirlash</h3><button type="button" class="icon-close" data-close="editStaffModal">×</button></div>
+      <form id="editStaffForm" class="form-stack">
+        <input type="hidden" id="editStId" />
+        <label class="field"><span>Ismi (Login)</span><input type="text" id="editStName" class="input" required /></label>
+        <label class="field"><span>Yangi parol (min 8 belgi, o‘zgartirmasangiz bo‘sh qoldiring)</span><input type="text" id="editStPass" class="input" placeholder="••••••••" /></label>
+        <label class="field">
+          <span>Holat</span>
+          <select id="editStActive" class="input">
+            <option value="1">Faol</option>
+            <option value="0">Bloklangan</option>
+          </select>
+        </label>
+        <div class="form-row">
+          <button type="button" class="btn btn-outline" data-close="editStaffModal">Bekor</button>
+          <button type="submit" class="btn btn-income">💾 Saqlash</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- EDIT PRODUCT MODAL -->
+  <div class="modal-bg" id="editProdModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>✏️ Mahsulotni tahrirlash</h3><button type="button" class="icon-close" data-close="editProdModal">×</button></div>
+      <form id="editProdForm" class="form-stack">
+        <input type="hidden" id="editPrId" />
+        <div class="form-row">
+          <label class="field">
+            <span>Emoji</span>
+            <select id="editPrEmoji" class="input" style="font-size:18px;text-align:center;">
+              <option value="📦">📦</option>
+              <option value="🛠️">🛠️</option>
+              <option value="🔩">🔩</option>
+              <option value="🪛">🪛</option>
+              <option value="🪣">🪣</option>
+              <option value="🧱">🧱</option>
+              <option value="🏗️">🏗️</option>
+              <option value="⚡">⚡</option>
+              <option value="💡">💡</option>
+              <option value="🔥">🔥</option>
+              <option value="💧">💧</option>
+              <option value="🎨">🎨</option>
+              <option value="🧴">🧴</option>
+              <option value="📏">📏</option>
+              <option value="🛒">🛒</option>
+              <option value="🍎">🍎</option>
+              <option value="🥤">🥤</option>
+              <option value="🍞">🍞</option>
+              <option value="👕">👕</option>
+              <option value="👟">👟</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Birlik</span>
+            <select id="editPrUnit" class="input">
+              <option value="dona">dona</option>
+              <option value="m">m (metr)</option>
+              <option value="sm">sm</option>
+              <option value="kg">kg</option>
+              <option value="g">g (gramm)</option>
+              <option value="litr">litr</option>
+              <option value="kv.m">kv.m</option>
+              <option value="rulon">rulon</option>
+              <option value="qop">qop</option>
+              <option value="quti">quti</option>
+              <option value="to‘plam">to‘plam</option>
+              <option value="juft">juft</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>Nomi</span><input type="text" id="editPrName" class="input" required /></label>
+        <label class="field"><span>Kategoriya</span><input type="text" id="editPrCat" class="input" list="prCatList" autocomplete="off" required /></label>
+        <div class="form-row">
+          <label class="field"><span>Narxi</span><input type="number" id="editPrPrice" class="input" min="0" step="any" required /></label>
+          <label class="field"><span>Qoldiq (soni)</span><input type="number" id="editPrStock" class="input" min="0" step="any" required /></label>
+        </div>
+        <div class="form-row">
+          <button type="button" class="btn btn-outline" data-close="editProdModal">Bekor</button>
+          <button type="submit" class="btn btn-income">💾 Saqlash</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- DEBT PAYMENT HISTORY MODAL -->
+  <div class="modal-bg" id="debtHistModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>💜 Nasiya to‘lov tarixi</h3><button type="button" class="icon-close" data-close="debtHistModal">×</button></div>
+      <div id="debtHistHead" class="muted" style="color:var(--text);font-size:13.5px;line-height:1.45;"></div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>Sana / Vaqt</th><th>Bergan summa</th><th>Kim oldi</th></tr></thead>
+          <tbody id="debtHistBody"></tbody>
+        </table>
+      </div>
+      <button type="button" class="btn btn-outline w-full" data-close="debtHistModal">Yopish</button>
+    </div>
+  </div>
+
+  <!-- VIEW SALE RECEIPT MODAL -->
+  <div class="modal-bg" id="viewRcpModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>🧾 Sotuv cheki</h3><button type="button" class="icon-close" data-close="viewRcpModal">×</button></div>
+      <div class="receipt-paper" id="viewRcpPaper"></div>
+      <div class="form-row">
+        <button type="button" class="btn btn-outline" data-close="viewRcpModal">Yopish</button>
+        <button type="button" class="btn btn-primary" id="viewRcpPrintBtn">🖨 Chop</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="./config.js"></script>
+  <script src="./api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
