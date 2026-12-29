@@ -129,9 +129,89 @@
     }).join('');
   }
 
-  // ============ 2. SHOP DATA (STRICTLY ISOLATED BY shop_id) ============
+  // ============ 2. SHOP DATA & OFFLINE QUEUE (STRICTLY ISOLATED BY shop_id) ============
+  function shopCacheKey() { return `uzdokon_cache_${session?.shop?.id || 'none'}`; }
+  function shopQueueKey() { return `uzdokon_queue_${session?.shop?.id || 'none'}`; }
+
+  function loadQueue() {
+    try {
+      const r = localStorage.getItem(shopQueueKey());
+      return r ? JSON.parse(r) : [];
+    } catch { return []; }
+  }
+  function saveQueue(q) {
+    try { localStorage.setItem(shopQueueKey(), JSON.stringify(q)); } catch {}
+    updateSyncBtnBadge();
+  }
+  function updateSyncBtnBadge() {
+    const btn = $('shSyncBtn');
+    if (!btn) return;
+    const n = loadQueue().length;
+    btn.textContent = n > 0 ? `🔄 Yangilash (${n})` : '🔄 Yangilash';
+  }
+  function saveShopCache() {
+    try { localStorage.setItem(shopCacheKey(), JSON.stringify(shopData)); } catch {}
+  }
+  function loadShopCache() {
+    try {
+      const r = localStorage.getItem(shopCacheKey());
+      if (r) shopData = JSON.parse(r);
+    } catch {}
+  }
+
+  let isFlushingQueue = false;
+  async function flushOfflineQueue() {
+    if (isFlushingQueue || !session || session.mode !== 'shop' || !session.shop) return 0;
+    const q = loadQueue();
+    if (!q.length) return 0;
+    isFlushingQueue = true;
+    let synced = 0;
+    const remaining = [];
+    try {
+      for (const entry of q) {
+        try {
+          if (Array.isArray(entry.stockUpdates)) {
+            for (const su of entry.stockUpdates) {
+              await sbFetch(`saas_products?id=eq.${encodeURIComponent(su.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ stock: su.stock }),
+              });
+            }
+          }
+          if (Array.isArray(entry.incomeRows)) {
+            for (const row of entry.incomeRows) {
+              await sbFetch('saas_income', {
+                method: 'POST',
+                headers: { Prefer: 'return=minimal' },
+                body: JSON.stringify(row),
+              });
+            }
+          }
+          if (entry.debtRow) {
+            await sbFetch('saas_debts', {
+              method: 'POST',
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify(entry.debtRow),
+            });
+          }
+          synced += 1;
+        } catch {
+          remaining.push(entry);
+        }
+      }
+      saveQueue(remaining);
+      if (synced > 0) {
+        toast(`✅ ${synced} ta oflayn savdo bulutga yuborildi!`);
+      }
+    } finally {
+      isFlushingQueue = false;
+    }
+    return synced;
+  }
+
   async function loadShopData() {
     if (!session || session.mode !== 'shop' || !session.shop) return;
+    await flushOfflineQueue();
     const sid = encodeURIComponent(session.shop.id);
     try {
       const [staff, products, income, expenses, debts] = await Promise.all([
@@ -148,9 +228,12 @@
         expenses: Array.isArray(expenses) ? expenses : [],
         debts: Array.isArray(debts) ? debts : [],
       };
+      saveShopCache();
     } catch (e) {
-      toast(`Sinxron xatosi: ${e.message}`, true);
+      loadShopCache();
+      toast('Internet yo‘q — saqlangan oflayn ma’lumotlar ochildi', true);
     }
+    updateSyncBtnBadge();
     renderShopActive();
   }
 
@@ -264,14 +347,15 @@
   }
 
   function renderShopActive() {
-    const openDebts = shopData.debts.filter((d) => Number(d.remaining) > 0);
+    const returnedRcps = new Set(shopData.income.filter((x) => x.method === 'returned' && x.receipt_no).map((x) => x.receipt_no));
+    const openDebts = shopData.debts.filter((d) => Number(d.remaining) > 0 && !returnedRcps.has(d.receipt_no));
     const badge = $('shDebtBadge');
     badge.textContent = openDebts.length;
     badge.hidden = openDebts.length === 0;
 
     if (activeView === 'dash') {
       const today = todayISO();
-      const tInc = shopData.income.filter((x) => x.date === today && x.method !== 'debt_paid').reduce((s, x) => s + Number(x.total || 0), 0);
+      const tInc = shopData.income.filter((x) => x.date === today && x.method !== 'debt_paid' && x.method !== 'returned').reduce((s, x) => s + Number(x.total || 0), 0);
       const tExp = shopData.expenses.filter((x) => x.date === today).reduce((s, x) => s + Number(x.total || 0), 0);
       const stockUnits = shopData.products.reduce((s, p) => s + (Number(p.stock) || 0), 0);
       $('dInc').textContent = formatMoney(tInc);
@@ -282,19 +366,22 @@
       const groups = groupByReceipt(shopData.income).slice(0, 12);
       $('dRecentBody').innerHTML = groups.length
         ? groups.map((g) => {
-            const isSettled = g.debt <= 0 && Boolean(g.settledBy);
-            const txt = g.items.map((i) => `${escapeHtml(i.product_name)} (${i.qty})`).join(', ');
+            const isRet = g.method === 'returned';
+            const isSettled = !isRet && g.debt <= 0 && Boolean(g.settledBy);
             const discHtml = g.note ? `<div class="muted" style="color:var(--gold);font-size:11px;">${escapeHtml(g.note)}</div>` : '';
-            const partHtml = g.debt > 0 && Array.isArray(g.payments) && g.payments.length
+            const partHtml = !isRet && g.debt > 0 && Array.isArray(g.payments) && g.payments.length
               ? g.payments.map((p) => `<div style="color:var(--income-l);font-size:11px;">+${formatMoney(p.amount)}${p.by ? ` · ${escapeHtml(p.by)}` : ''}</div>`).join('')
               : '';
-            return `<tr class="${isSettled ? 'purple-row' : ''}">
+            const statusCell = isRet
+              ? `<span class="badge bad">Qaytarilgan</span>`
+              : (g.debt > 0 ? `<strong style="color:var(--expense-l);">${formatMoney(g.debt)}</strong>` : (isSettled ? `<button type="button" class="badge purple" data-debt-hist="${escapeHtml(g.key)}" style="cursor:pointer;border:1px solid rgba(192,132,252,0.5);">Nasiya yechildi · ${escapeHtml(g.settledBy)} (${formatMoney(g.settledAmount)})</button>` : '—'));
+            return `<tr class="${isRet ? 'returned-row' : (isSettled ? 'purple-row' : '')}">
               <td>${formatDateTime(g.soldAt)}</td>
               <td><strong>${escapeHtml(g.customer || 'Oddiy mijoz')}</strong></td>
-              <td style="text-align:center;"><button type="button" class="btn btn-outline btn-sm" data-view-rcp="${escapeHtml(g.key)}" title="Chekni ko‘rish" style="padding:4px 10px;font-size:15px;">🧾</button></td>
+              <td class="no-strike" style="text-align:center;"><button type="button" class="btn btn-outline btn-sm" data-view-rcp="${escapeHtml(g.key)}" title="Chekni ko‘rish" style="padding:4px 10px;font-size:15px;">🧾</button></td>
               <td><strong class="${isSettled ? 'purple-txt' : ''}">${formatMoney(g.total)}</strong>${discHtml}</td>
               <td><strong style="color:var(--income-l);">${formatMoney(g.paid)}</strong>${partHtml}</td>
-              <td>${g.debt > 0 ? `<strong style="color:var(--expense-l);">${formatMoney(g.debt)}</strong>` : (isSettled ? `<button type="button" class="badge purple" data-debt-hist="${escapeHtml(g.key)}" style="cursor:pointer;border:1px solid rgba(192,132,252,0.5);">Nasiya yechildi · ${escapeHtml(g.settledBy)} (${formatMoney(g.settledAmount)})</button>` : '—')}</td>
+              <td class="no-strike">${statusCell}</td>
             </tr>`;
           }).join('')
         : '<tr><td colspan="6" class="muted" style="text-align:center;padding:20px;">Hali sotuv yo‘q</td></tr>';
@@ -399,12 +486,13 @@
             const iSettled = g.settledBy && g.settledBy === myName;
             return isMySale || iSettled;
           });
-      const tInc = groups.reduce((s, g) => s + Number(g.total || 0), 0);
+      const activeGroups = groups.filter((g) => g.method !== 'returned');
+      const tInc = activeGroups.reduce((s, g) => s + Number(g.total || 0), 0);
       const tExp = shopData.expenses.filter((x) => inRange(x.date)).reduce((s, x) => s + Number(x.total || 0), 0);
       const tDebt = adm
-        ? groups.reduce((s, g) => s + Number(g.debt || 0), 0)
+        ? activeGroups.reduce((s, g) => s + Number(g.debt || 0), 0)
         : shopData.debts.reduce((s, d) => {
-            if (!Array.isArray(d.payments)) return s;
+            if (!Array.isArray(d.payments) || returnedRcps.has(d.receipt_no)) return s;
             return s + d.payments
               .filter((p) => p.by === myName && inRange(p.date))
               .reduce((ps, p) => ps + Number(p.amount || 0), 0);
@@ -416,7 +504,7 @@
 
       if (adm && $('rSellerSummaryBody')) {
         const sMap = new Map();
-        allGroups.forEach((g) => {
+        allGroups.filter((g) => g.method !== 'returned').forEach((g) => {
           const sn = g.sellerName || 'Noma’lum';
           if (!sMap.has(sn)) sMap.set(sn, { name: sn, count: 0, total: 0, paid: 0, debt: 0 });
           const r = sMap.get(sn);
@@ -433,20 +521,23 @@
 
       $('rDetailBody').innerHTML = groups.length
         ? groups.map((g) => {
-            const isSettled = g.debt <= 0 && Boolean(g.settledBy);
-            const txt = g.items.map((i) => `${escapeHtml(i.product_name)} (${i.qty})`).join(', ');
+            const isRet = g.method === 'returned';
+            const isSettled = !isRet && g.debt <= 0 && Boolean(g.settledBy);
             const discHtml = g.note ? `<div class="muted" style="color:var(--gold);font-size:11px;">${escapeHtml(g.note)}</div>` : '';
-            const partHtml = g.debt > 0 && Array.isArray(g.payments) && g.payments.length
+            const partHtml = !isRet && g.debt > 0 && Array.isArray(g.payments) && g.payments.length
               ? g.payments.map((p) => `<div style="color:var(--income-l);font-size:11px;">+${formatMoney(p.amount)}${p.by ? ` · ${escapeHtml(p.by)}` : ''}</div>`).join('')
               : '';
-            return `<tr class="${isSettled ? 'purple-row' : ''}">
+            const statusCell = isRet
+              ? `<span class="badge bad">Qaytarilgan</span>`
+              : (g.debt > 0 ? `<strong style="color:var(--expense-l);">${formatMoney(g.debt)}</strong>` : (isSettled ? `<button type="button" class="badge purple" data-debt-hist="${escapeHtml(g.key)}" style="cursor:pointer;border:1px solid rgba(192,132,252,0.5);">Nasiya yechildi · ${escapeHtml(g.settledBy)} (${formatMoney(g.settledAmount)})</button>` : '—'));
+            return `<tr class="${isRet ? 'returned-row' : (isSettled ? 'purple-row' : '')}">
               <td>${formatDateTime(g.soldAt)}</td>
               <td class="${isSettled ? 'purple-txt' : ''}">${escapeHtml(g.sellerName || '—')}</td>
               <td><strong>${escapeHtml(g.customer || 'Oddiy mijoz')}</strong></td>
-              <td style="text-align:center;"><button type="button" class="btn btn-outline btn-sm" data-view-rcp="${escapeHtml(g.key)}" title="Chekni ko‘rish" style="padding:4px 10px;font-size:15px;">🧾</button></td>
+              <td class="no-strike" style="text-align:center;"><button type="button" class="btn btn-outline btn-sm" data-view-rcp="${escapeHtml(g.key)}" title="Chekni ko‘rish" style="padding:4px 10px;font-size:15px;">🧾</button></td>
               <td><strong class="${isSettled ? 'purple-txt' : ''}">${formatMoney(g.total)}</strong>${discHtml}</td>
               <td><strong style="color:var(--income-l);">${formatMoney(g.paid)}</strong>${partHtml}</td>
-              <td>${g.debt > 0 ? `<strong style="color:var(--expense-l);">${formatMoney(g.debt)}</strong>` : (isSettled ? `<button type="button" class="badge purple" data-debt-hist="${escapeHtml(g.key)}" style="cursor:pointer;border:1px solid rgba(192,132,252,0.5);">Nasiya yechildi · ${escapeHtml(g.settledBy)} (${formatMoney(g.settledAmount)})</button>` : '—')}</td>
+              <td class="no-strike">${statusCell}</td>
             </tr>`;
           }).join('')
         : '<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">Ma’lumot yo‘q</td></tr>';
@@ -645,7 +736,12 @@
             : (isSettled ? `<div class="rcp-r" style="color:#6d28d9;font-weight:800;"><span>Holat:</span><span>Yechildi · ${escapeHtml(g.settledBy)}</span></div>` : '')) +
           `<hr class="rcp-hr"/><div style="text-align:center;font-size:11.5px;color:#475569;">Xaridingiz uchun rahmat!</div>`;
         activeViewRcpKey = key;
-        if ($('viewRcpRefundBtn')) $('viewRcpRefundBtn').hidden = !isShopAdmin();
+        if ($('viewRcpRefundBtn')) {
+          $('viewRcpRefundBtn').hidden = !isShopAdmin();
+          const isRet = g.method === 'returned';
+          $('viewRcpRefundBtn').textContent = isRet ? '♻️ Tiklash' : '↩️ Qaytarish';
+          $('viewRcpRefundBtn').className = isRet ? 'btn btn-income' : 'btn btn-danger';
+        }
         $('viewRcpModal').hidden = false;
       }
     });
@@ -655,14 +751,18 @@
         if (!isShopAdmin() || !activeViewRcpKey) return;
         const g = groupByReceipt(shopData.income).find((x) => x.key === activeViewRcpKey);
         if (!g) return;
-        if (!confirm(`Bu chekni qaytarasizmi (Vozvrat)?\n\nMijoz: ${g.customer || 'Oddiy mijoz'}\nJami: ${formatMoney(g.total)}\n\nMahsulotlar omborga qaytariladi.`)) return;
+        const isRet = g.method === 'returned';
+        const msg = isRet
+          ? `Qaytarishni bekor qilasizmi (Tiklash)?\n\nMijoz: ${g.customer || 'Oddiy mijoz'}\nJami: ${formatMoney(g.total)}\n\nSavdo yana hisobga qo‘shiladi va mahsulotlar ombordan ayriladi.`
+          : `Bu chekni qaytarasizmi (Vozvrat)?\n\nMijoz: ${g.customer || 'Oddiy mijoz'}\nJami: ${formatMoney(g.total)}\n\nChek xira bo‘lib ustiga chiziladi va hisobga kirmaydi. Istalgan vaqt tiklash mumkin.`;
+        if (!confirm(msg)) return;
         try {
-          // Restore stock for each sold item
           for (const item of g.items) {
             if (!item.product_id) continue;
             const prod = shopData.products.find((p) => p.id === item.product_id);
             if (prod) {
-              const newStock = Number((Number(prod.stock || 0) + Number(item.qty || 0)).toFixed(3));
+              const delta = isRet ? -Number(item.qty || 0) : Number(item.qty || 0);
+              const newStock = Math.max(0, Number((Number(prod.stock || 0) + delta).toFixed(3)));
               await sbFetch(`saas_products?id=eq.${encodeURIComponent(prod.id)}`, {
                 method: 'PATCH',
                 body: JSON.stringify({ stock: newStock }),
@@ -671,16 +771,21 @@
           }
           const sid = encodeURIComponent(session.shop.id);
           const rKey = encodeURIComponent(g.key);
-          // Delete income rows (by receipt_no if grouped, else by id)
+          const nextMethod = isRet ? (g.debt > 0 && g.paid <= 0 ? 'debt' : 'cash') : 'returned';
           if (g.items.length === 1 && !g.items[0].receipt_no) {
-            await sbFetch(`saas_income?shop_id=eq.${sid}&id=eq.${encodeURIComponent(g.items[0].id)}`, { method: 'DELETE' });
+            await sbFetch(`saas_income?shop_id=eq.${sid}&id=eq.${encodeURIComponent(g.items[0].id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ method: nextMethod }),
+            });
           } else {
-            await sbFetch(`saas_income?shop_id=eq.${sid}&receipt_no=eq.${rKey}`, { method: 'DELETE' });
-            await sbFetch(`saas_debts?shop_id=eq.${sid}&receipt_no=eq.${rKey}`, { method: 'DELETE' });
+            await sbFetch(`saas_income?shop_id=eq.${sid}&receipt_no=eq.${rKey}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ method: nextMethod }),
+            });
           }
           activeViewRcpKey = '';
           $('viewRcpModal').hidden = true;
-          toast('Chek qaytarildi (Vozvrat)! Mahsulotlar omborga qo‘shildi.');
+          toast(isRet ? 'Qaytarish bekor qilindi — savdo tiklandi!' : 'Chek qaytarildi (xira holatda). Istalgan vaqt tiklash mumkin.');
           await loadShopData();
         } catch (err) {
           toast(`Xatolik: ${err.message}`, true);
@@ -1214,8 +1319,10 @@
       const summary = cart.map((c) => `${c.name} (${c.qty})`).join(', ');
       const discNote = discAmt > 0 ? `Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : '';
 
-      // Distribute discounted total across line items so SUM(item.total) === finalTotal
+      // Build income rows, stock updates, and optional debt row
       let remainingFinal = finalTotal;
+      const incomeRows = [];
+      const stockUpdates = [];
       for (let i = 0; i < cart.length; i++) {
         const c = cart[i];
         const lineRaw = Math.round(c.qty * c.price);
@@ -1228,38 +1335,69 @@
         }
         const prod = shopData.products.find((p) => p.id === c.id);
         if (prod) {
-          prod.stock = Math.max(0, Number((Number(prod.stock) - c.qty).toFixed(2)));
-          sbFetch(`saas_products?id=eq.${encodeURIComponent(prod.id)}`, { method: 'PATCH', body: JSON.stringify({ stock: prod.stock }) }).catch(() => {});
+          prod.stock = Math.max(0, Number((Number(prod.stock) - c.qty).toFixed(3)));
+          stockUpdates.push({ id: prod.id, stock: prod.stock });
         }
-        await sbFetch('saas_income', {
-          method: 'POST', headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({
-            id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: c.id,
-            product_name: c.name, unit: c.unit, qty: c.qty, price: c.price, total: lineTotal,
-            paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
-            method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
-            date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
-            seller_id: session.user.id, seller_name: session.user.name,
-          }),
+        incomeRows.push({
+          id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: c.id,
+          product_name: c.name, unit: c.unit, qty: c.qty, price: c.price, total: lineTotal,
+          paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
+          method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
+          date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
+          seller_id: session.user.id, seller_name: session.user.name,
         });
       }
-      if (debt > 0) {
-        await sbFetch('saas_debts', {
-          method: 'POST', headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({
+      const debtRow = debt > 0
+        ? {
             id: uid('dbt'), shop_id: session.shop.id, receipt_no: rcpNo, customer, phone,
             items_summary: summary, total: finalTotal, paid, remaining: debt, date: dateStr, sold_at: nowISO,
             seller_id: session.user.id, seller_name: session.user.name, note: discNote,
             payments: paid > 0 ? [{ amount: paid, date: dateStr, time: nowISO, by: session.user.name }] : [],
-          }),
-        });
+          }
+        : null;
+
+      let savedOffline = false;
+      try {
+        for (const su of stockUpdates) {
+          await sbFetch(`saas_products?id=eq.${encodeURIComponent(su.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ stock: su.stock }),
+          });
+        }
+        for (const row of incomeRows) {
+          await sbFetch('saas_income', {
+            method: 'POST', headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify(row),
+          });
+        }
+        if (debtRow) {
+          await sbFetch('saas_debts', {
+            method: 'POST', headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify(debtRow),
+          });
+        }
+      } catch {
+        // Offline queue fallback: save locally and sync automatically when internet returns
+        const q = loadQueue();
+        q.push({ stockUpdates, incomeRows, debtRow, createdAt: nowISO });
+        saveQueue(q);
+        shopData.income = [...incomeRows, ...shopData.income];
+        if (debtRow) shopData.debts = [debtRow, ...shopData.debts];
+        saveShopCache();
+        savedOffline = true;
       }
+
       cart = [];
       $('shCustomer').value = '';
       $('shPhone').value = '';
       $('rcpModal').hidden = true;
-      toast(debt > 0 ? `Saqlandi! Naqd: ${formatMoney(paid)}, Nasiya: ${formatMoney(debt)}` : 'Sotuv saqlandi!');
-      await loadShopData();
+      if (savedOffline) {
+        toast('Internet yo‘q — savdo oflayn saqlandi! Internet kelganda yuboriladi.');
+        renderShopActive();
+      } else {
+        toast(debt > 0 ? `Saqlandi! Naqd: ${formatMoney(paid)}, Nasiya: ${formatMoney(debt)}` : 'Sotuv saqlandi!');
+        await loadShopData();
+      }
     });
 
     // Debt Payoff (any seller in that shop!)
@@ -1503,6 +1641,13 @@
       });
     }
   }
+
+  // Auto-sync offline queue when internet reconnects
+  window.addEventListener('online', () => {
+    if (session?.mode === 'shop' && session.shop && loadQueue().length > 0) {
+      loadShopData();
+    }
+  });
 
   // Init
   bindEvents();
