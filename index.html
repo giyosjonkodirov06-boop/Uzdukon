@@ -217,9 +217,17 @@
       <main class="content">
         <!-- DASHBOARD -->
         <section class="view active" id="view-dash">
+          <article class="card" style="padding:10px 14px;">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" data-dfilt="today">Bugungi</button>
+              <button type="button" class="btn btn-outline btn-sm" data-dfilt="week">1 haftalik</button>
+              <button type="button" class="btn btn-outline btn-sm" data-dfilt="month">Oylik</button>
+              <button type="button" class="btn btn-outline btn-sm" data-dfilt="year">Yillik</button>
+            </div>
+          </article>
           <div class="kpi-grid">
-            <div class="kpi green"><span>Bugungi kirim</span><strong id="dInc">0 so‘m</strong></div>
-            <div class="kpi red" id="dExpCard"><span>Bugungi chiqim</span><strong id="dExp">0 so‘m</strong></div>
+            <div class="kpi green"><span id="dIncLbl">Bugungi kirim</span><strong id="dInc">0 so‘m</strong></div>
+            <div class="kpi red" id="dExpCard"><span id="dExpLbl">Bugungi chiqim</span><strong id="dExp">0 so‘m</strong></div>
             <div class="kpi gold" id="dProfCard"><span>Sof foyda</span><strong id="dProf">0 so‘m</strong></div>
             <div class="kpi blue"><span>Ombordagi tovar</span><strong id="dStock">0</strong></div>
           </div>
@@ -289,7 +297,7 @@
             </form>
           </article>
           <article class="card">
-            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sana</th><th>Nomi</th><th>Soni</th><th>Narxi</th><th>Jami</th><th>Kim</th></tr></thead><tbody id="shBuyBody"></tbody></table></div>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sana</th><th>Nomi</th><th>Soni</th><th>Narxi</th><th>Jami</th><th>Kim</th><th>Amal</th></tr></thead><tbody id="shBuyBody"></tbody></table></div>
           </article>
         </section>
 
@@ -628,6 +636,44 @@
         <button type="button" class="btn btn-danger" id="viewRcpRefundBtn" hidden>↩️ Qaytarish</button>
         <button type="button" class="btn btn-primary" id="viewRcpPrintBtn">🖨 Chop</button>
       </div>
+    </div>
+  </div>
+
+  <!-- EDIT EXPENSE MODAL -->
+  <div class="modal-bg" id="editBuyModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>✏️ Chiqimni tahrirlash</h3><button type="button" class="icon-close" data-close="editBuyModal">×</button></div>
+      <form id="editBuyForm" class="form-stack">
+        <input type="hidden" id="editBuyId" />
+        <label class="field"><span>Sana</span><input type="date" id="editBuyDate" class="input" required /></label>
+        <label class="field"><span>Nomi</span><input type="text" id="editBuyName" class="input" required /></label>
+        <div class="form-row">
+          <label class="field"><span>Soni</span><input type="number" id="editBuyQty" class="input" min="0.1" step="any" required /></label>
+          <label class="field">
+            <span>Birlik</span>
+            <select id="editBuyUnit" class="input">
+              <option value="dona">dona</option>
+              <option value="m">m (metr)</option>
+              <option value="sm">sm</option>
+              <option value="kg">kg</option>
+              <option value="g">g (gramm)</option>
+              <option value="litr">litr</option>
+              <option value="kv.m">kv.m</option>
+              <option value="rulon">rulon</option>
+              <option value="qop">qop</option>
+              <option value="quti">quti</option>
+              <option value="to‘plam">to‘plam</option>
+              <option value="juft">juft</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>Narxi</span><input type="number" id="editBuyPrice" class="input" min="0" step="any" placeholder="so‘m" required /></label>
+        <label class="field"><span>Yetkazib beruvchi</span><input type="text" id="editBuySupplier" class="input" /></label>
+        <div class="form-row">
+          <button type="button" class="btn btn-outline" data-close="editBuyModal">Bekor</button>
+          <button type="submit" class="btn btn-income">💾 Saqlash</button>
+        </div>
+      </form>
     </div>
   </div>
 

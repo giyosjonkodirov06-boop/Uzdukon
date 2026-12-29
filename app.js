@@ -23,6 +23,7 @@
   let searchQ = '';
   let activeCat = '';
   let stockCat = '__all__';
+  let dashRange = 'today';
   let reportRange = 'all';
   let reportFrom = '';
   let reportTo = '';
@@ -355,15 +356,30 @@
 
     if (activeView === 'dash') {
       const today = todayISO();
-      const tInc = shopData.income.filter((x) => x.date === today && x.method !== 'debt_paid' && x.method !== 'returned').reduce((s, x) => s + Number(x.total || 0), 0);
-      const tExp = shopData.expenses.filter((x) => x.date === today).reduce((s, x) => s + Number(x.total || 0), 0);
+      const weekStart = addDaysISO(-6);
+      const monthStart = `${today.slice(0, 7)}-01`;
+      const yearStart = `${today.slice(0, 4)}-01-01`;
+      const inDashRange = (dStr) => {
+        if (!dStr) return false;
+        if (dashRange === 'today') return dStr === today;
+        if (dashRange === 'week') return dStr >= weekStart && dStr <= today;
+        if (dashRange === 'month') return dStr >= monthStart && dStr <= today;
+        if (dashRange === 'year') return dStr >= yearStart && dStr <= today;
+        return true;
+      };
+      const rangeTitle = dashRange === 'today' ? 'Bugungi' : dashRange === 'week' ? '1 haftalik' : dashRange === 'month' ? 'Oylik' : 'Yillik';
+      if ($('dIncLbl')) $('dIncLbl').textContent = `${rangeTitle} kirim`;
+      if ($('dExpLbl')) $('dExpLbl').textContent = `${rangeTitle} chiqim`;
+
+      const tInc = shopData.income.filter((x) => inDashRange(x.date) && x.method !== 'debt_paid' && x.method !== 'returned').reduce((s, x) => s + Number(x.total || 0), 0);
+      const tExp = shopData.expenses.filter((x) => inDashRange(x.date)).reduce((s, x) => s + Number(x.total || 0), 0);
       const stockUnits = shopData.products.reduce((s, p) => s + (Number(p.stock) || 0), 0);
       $('dInc').textContent = formatMoney(tInc);
       $('dExp').textContent = formatMoney(tExp);
       $('dProf').textContent = formatMoney(tInc - tExp);
       $('dStock').textContent = `${stockUnits} birlik`;
 
-      const groups = groupByReceipt(shopData.income).slice(0, 12);
+      const groups = groupByReceipt(shopData.income).filter((g) => inDashRange(g.date)).slice(0, 20);
       $('dRecentBody').innerHTML = groups.length
         ? groups.map((g) => {
             const isRet = g.method === 'returned';
@@ -389,8 +405,8 @@
       renderSellView();
     } else if (activeView === 'buy') {
       $('shBuyBody').innerHTML = shopData.expenses.length
-        ? shopData.expenses.map((x) => `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(x.total)}</td><td>${escapeHtml(x.user_name || '—')}</td></tr>`).join('')
-        : '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px;">Xaridlar yo‘q</td></tr>';
+        ? shopData.expenses.map((x) => `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(x.total)}</td><td>${escapeHtml(x.user_name || '—')}</td><td><button type="button" class="btn btn-outline btn-sm" data-edit-buy="${escapeHtml(x.id)}">Tahrirlash</button></td></tr>`).join('')
+        : '<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">Xaridlar yo‘q</td></tr>';
     } else if (activeView === 'stock') {
       const lowLimit = Number(session?.shop?.low_stock_limit ?? 5);
       const cats = Array.from(new Set(shopData.products.map((p) => p.category).filter(Boolean))).sort();
@@ -1581,6 +1597,65 @@
       toast('Xarid saqlandi!');
       await loadShopData();
     });
+
+    // Dashboard period filters (Bugungi / 1 haftalik / Oylik / Yillik)
+    document.querySelectorAll('[data-dfilt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        dashRange = btn.dataset.dfilt;
+        document.querySelectorAll('[data-dfilt]').forEach((x) => {
+          x.classList.toggle('btn-primary', x === btn);
+          x.classList.toggle('btn-outline', x !== btn);
+        });
+        renderShopActive();
+      });
+    });
+
+    // Edit Expense (Chiqim)
+    if ($('shBuyBody')) {
+      $('shBuyBody').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-edit-buy]');
+        if (!btn) return;
+        const x = shopData.expenses.find((i) => i.id === btn.dataset.editBuy);
+        if (!x) return;
+        $('editBuyId').value = x.id;
+        $('editBuyDate').value = x.date || todayISO();
+        $('editBuyName').value = x.name || '';
+        $('editBuyQty').value = x.qty ?? 1;
+        $('editBuyUnit').value = x.unit || 'dona';
+        $('editBuyPrice').value = x.price ?? 0;
+        $('editBuySupplier').value = x.supplier || '';
+        $('editBuyModal').hidden = false;
+      });
+    }
+    if ($('editBuyForm')) {
+      $('editBuyForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = $('editBuyId').value;
+        const qty = Number($('editBuyQty').value) || 0;
+        const price = Number($('editBuyPrice').value) || 0;
+        const patch = {
+          date: $('editBuyDate').value || todayISO(),
+          name: $('editBuyName').value.trim(),
+          qty,
+          unit: $('editBuyUnit').value || 'dona',
+          price,
+          total: Math.round(qty * price),
+          supplier: $('editBuySupplier').value.trim(),
+        };
+        if (!patch.name) return;
+        try {
+          await sbFetch(`saas_expenses?id=eq.${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(patch),
+          });
+          $('editBuyModal').hidden = true;
+          toast('Chiqim yangilandi!');
+          await loadShopData();
+        } catch (err) {
+          toast(`Xatolik: ${err.message}`, true);
+        }
+      });
+    }
 
     // Staff (encrypted via RPC)
     $('shAddStaffForm').addEventListener('submit', async (e) => {
