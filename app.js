@@ -939,9 +939,9 @@
             <td style="${strike}"><b>${escapeHtml(g.customer || 'Oddiy mijoz')}</b></td>
             <td style="${strike}">${escapeHtml(g.phone || '—')}</td>
             <td style="${strike}">${prods}</td>
-            <td style="text-align:right;font-weight:bold;${strike}">${Math.round(g.total)}</td>
-            <td style="text-align:right;color:#047857;font-weight:bold;${strike}">${Math.round(g.paid)}</td>
-            <td style="text-align:right;color:${g.debt > 0 ? '#b91c1c' : '#64748b'};font-weight:bold;${strike}">${Math.round(g.debt)}</td>
+            <td class="num" style="font-weight:bold;${strike}">${Math.round(g.total)}</td>
+            <td class="num" style="color:#047857;font-weight:bold;${strike}">${Math.round(g.paid)}</td>
+            <td class="num" style="color:${g.debt > 0 ? '#b91c1c' : '#64748b'};font-weight:bold;${strike}">${Math.round(g.debt)}</td>
             <td style="color:${statusColor};font-weight:bold;">${statusTxt}</td>
             <td style="${strike}">${escapeHtml(g.note || '')}</td>
           </tr>`;
@@ -955,21 +955,61 @@
         const xls = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
 <head>
 <meta charset="utf-8" />
-<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Hisobot</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
+<!--[if gte mso 9]><xml>
+<x:ExcelWorkbook>
+  <x:ExcelWorksheets>
+    <x:ExcelWorksheet>
+      <x:Name>Hisobot</x:Name>
+      <x:WorksheetOptions>
+        <x:DisplayGridlines/>
+        <x:Print>
+          <x:ValidPrinterInfo/>
+          <x:PaperSizeIndex>9</x:PaperSizeIndex>
+          <x:FitWidth>1</x:FitWidth>
+          <x:FitHeight>0</x:FitHeight>
+        </x:Print>
+        <x:PageSetup>
+          <x:Layout x:Orientation="Landscape"/>
+          <x:PageMargins x:Bottom="0.4" x:Left="0.35" x:Right="0.35" x:Top="0.4"/>
+        </x:PageSetup>
+        <x:FitToPage/>
+      </x:WorksheetOptions>
+    </x:ExcelWorksheet>
+  </x:ExcelWorksheets>
+</x:ExcelWorkbook>
+</xml><![endif]-->
 <style>
-  body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: middle; }
-  th { background: #1e293b; color: #ffffff; font-weight: bold; text-align: center; }
-  .title td { background: #0f172a; color: #fbbf24; font-size: 15pt; font-weight: bold; text-align: center; padding: 10px; border: 1px solid #0f172a; }
-  .sub td { background: #e2e8f0; color: #0f172a; font-size: 10pt; text-align: center; padding: 6px; }
-  .total td { background: #dbeafe; color: #0f172a; font-weight: bold; font-size: 11pt; border-top: 2px solid #1e293b; }
+  @page { size: A4 landscape; margin: 10mm; }
+  body { font-family: Calibri, Arial, sans-serif; font-size: 10pt; color: #0f172a; }
+  table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+  th, td { border: 1px solid #94a3b8; padding: 6px 7px; vertical-align: middle; word-wrap: break-word; mso-number-format:"\@"; }
+  th { background: #1e293b; color: #ffffff; font-weight: bold; text-align: center; font-size: 9.5pt; }
+  .meta td { border: none; background: #ffffff; color: #334155; font-size: 9.5pt; padding: 3px 4px; }
+  .title td { background: #0f172a; color: #fbbf24; font-size: 14pt; font-weight: bold; text-align: center; padding: 10px; border: 1px solid #0f172a; }
+  .num { mso-number-format:"\#\,\#\#0"; text-align: right; white-space: nowrap; }
+  .total td { background: #dbeafe; color: #0f172a; font-weight: bold; font-size: 10.5pt; border-top: 2px solid #0f172a; }
 </style>
 </head>
 <body>
   <table>
+    <colgroup>
+      <col style="width:32px;" />
+      <col style="width:115px;" />
+      <col style="width:90px;" />
+      <col style="width:110px;" />
+      <col style="width:118px;" />
+      <col style="width:205px;" />
+      <col style="width:92px;" />
+      <col style="width:92px;" />
+      <col style="width:92px;" />
+      <col style="width:95px;" />
+      <col style="width:145px;" />
+    </colgroup>
+    <tr class="meta">
+      <td colspan="5" style="text-align:left;"><b>Sana:</b> ${escapeHtml(today)} &nbsp;|&nbsp; <b>Davr:</b> ${escapeHtml(rangeLbl)}</td>
+      <td colspan="6" style="text-align:right;"><b>Cheklar soni:</b> ${groups.filter((g) => g.method !== 'returned').length} ta</td>
+    </tr>
     <tr class="title"><td colspan="11">${shopName} — SAVDO HISOBOTI</td></tr>
-    <tr class="sub"><td colspan="11">Davr: ${escapeHtml(rangeLbl)} &nbsp;|&nbsp; Sana: ${escapeHtml(today)} &nbsp;|&nbsp; Cheklar: ${groups.filter((g) => g.method !== 'returned').length} ta</td></tr>
     <tr>
       <th>№</th>
       <th>Sana / Vaqt</th>
@@ -986,9 +1026,9 @@
     ${bodyRows || '<tr><td colspan="11" style="text-align:center;padding:12px;">Ma’lumot yo‘q</td></tr>'}
     <tr class="total">
       <td colspan="6" style="text-align:right;">JAMI (qaytarilganlarsiz):</td>
-      <td style="text-align:right;">${Math.round(sumTotal)}</td>
-      <td style="text-align:right;color:#047857;">${Math.round(sumPaid)}</td>
-      <td style="text-align:right;color:#b91c1c;">${Math.round(sumDebt)}</td>
+      <td class="num">${Math.round(sumTotal)}</td>
+      <td class="num" style="color:#047857;">${Math.round(sumPaid)}</td>
+      <td class="num" style="color:#b91c1c;">${Math.round(sumDebt)}</td>
       <td colspan="2"></td>
     </tr>
   </table>
