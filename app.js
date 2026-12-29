@@ -26,6 +26,8 @@
   let reportRange = 'all';
   let reportFrom = '';
   let reportTo = '';
+  let reportSearch = '';
+  let activeViewRcpKey = '';
   let superShops = [];
 
   function loadSession() {
@@ -382,7 +384,14 @@
         if (reportRange === 'month') return dStr >= monthStart && dStr <= today;
         return true;
       };
-      const allGroups = groupByReceipt(shopData.income).filter((g) => inRange(g.date));
+      const rq = reportSearch.trim().toLowerCase();
+      const matchesSearch = (g) => {
+        if (!rq) return true;
+        const prods = g.items.map((i) => i.product_name || '').join(' ');
+        const hay = `${g.customer || ''} ${g.phone || ''} ${g.sellerName || ''} ${prods}`.toLowerCase();
+        return hay.includes(rq);
+      };
+      const allGroups = groupByReceipt(shopData.income).filter((g) => inRange(g.date) && matchesSearch(g));
       const groups = adm
         ? allGroups
         : allGroups.filter((g) => {
@@ -635,9 +644,49 @@
             ? `<div class="rcp-r" style="color:#b91c1c;font-weight:900;"><span>Nasiya:</span><span>${formatMoney(g.debt)}</span></div>`
             : (isSettled ? `<div class="rcp-r" style="color:#6d28d9;font-weight:800;"><span>Holat:</span><span>Yechildi · ${escapeHtml(g.settledBy)}</span></div>` : '')) +
           `<hr class="rcp-hr"/><div style="text-align:center;font-size:11.5px;color:#475569;">Xaridingiz uchun rahmat!</div>`;
+        activeViewRcpKey = key;
+        if ($('viewRcpRefundBtn')) $('viewRcpRefundBtn').hidden = !isShopAdmin();
         $('viewRcpModal').hidden = false;
       }
     });
+
+    if ($('viewRcpRefundBtn')) {
+      $('viewRcpRefundBtn').addEventListener('click', async () => {
+        if (!isShopAdmin() || !activeViewRcpKey) return;
+        const g = groupByReceipt(shopData.income).find((x) => x.key === activeViewRcpKey);
+        if (!g) return;
+        if (!confirm(`Bu chekni qaytarasizmi (Vozvrat)?\n\nMijoz: ${g.customer || 'Oddiy mijoz'}\nJami: ${formatMoney(g.total)}\n\nMahsulotlar omborga qaytariladi.`)) return;
+        try {
+          // Restore stock for each sold item
+          for (const item of g.items) {
+            if (!item.product_id) continue;
+            const prod = shopData.products.find((p) => p.id === item.product_id);
+            if (prod) {
+              const newStock = Number((Number(prod.stock || 0) + Number(item.qty || 0)).toFixed(3));
+              await sbFetch(`saas_products?id=eq.${encodeURIComponent(prod.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ stock: newStock }),
+              });
+            }
+          }
+          const sid = encodeURIComponent(session.shop.id);
+          const rKey = encodeURIComponent(g.key);
+          // Delete income rows (by receipt_no if grouped, else by id)
+          if (g.items.length === 1 && !g.items[0].receipt_no) {
+            await sbFetch(`saas_income?shop_id=eq.${sid}&id=eq.${encodeURIComponent(g.items[0].id)}`, { method: 'DELETE' });
+          } else {
+            await sbFetch(`saas_income?shop_id=eq.${sid}&receipt_no=eq.${rKey}`, { method: 'DELETE' });
+            await sbFetch(`saas_debts?shop_id=eq.${sid}&receipt_no=eq.${rKey}`, { method: 'DELETE' });
+          }
+          activeViewRcpKey = '';
+          $('viewRcpModal').hidden = true;
+          toast('Chek qaytarildi (Vozvrat)! Mahsulotlar omborga qo‘shildi.');
+          await loadShopData();
+        } catch (err) {
+          toast(`Xatolik: ${err.message}`, true);
+        }
+      });
+    }
 
     if ($('viewRcpPrintBtn')) {
       $('viewRcpPrintBtn').addEventListener('click', () => {
@@ -1383,6 +1432,7 @@
         renderShopActive();
       });
     });
+    if ($('rSearchIn')) $('rSearchIn').addEventListener('input', (e) => { reportSearch = e.target.value; renderShopActive(); });
     if ($('rDateFrom')) $('rDateFrom').addEventListener('change', (e) => { reportFrom = e.target.value; reportRange = 'custom'; renderShopActive(); });
     if ($('rDateTo')) $('rDateTo').addEventListener('change', (e) => { reportTo = e.target.value; reportRange = 'custom'; renderShopActive(); });
     if ($('rcpPrintBtn')) {

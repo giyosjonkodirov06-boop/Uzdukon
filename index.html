@@ -386,6 +386,7 @@
                 <button type="button" class="btn btn-outline btn-sm" data-rfilt="month">Shu oy</button>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                <input type="search" id="rSearchIn" class="input" placeholder="🔍 Mijoz / tel / sotuvchi..." style="width:190px;padding:6px 10px;font-size:12.5px;" />
                 <input type="date" id="rDateFrom" class="input" style="width:auto;padding:6px 8px;font-size:12.5px;" />
                 <span class="muted">—</span>
                 <input type="date" id="rDateTo" class="input" style="width:auto;padding:6px 8px;font-size:12.5px;" />
@@ -622,8 +623,9 @@
     <div class="modal">
       <div class="modal-head"><h3>🧾 Sotuv cheki</h3><button type="button" class="icon-close" data-close="viewRcpModal">×</button></div>
       <div class="receipt-paper" id="viewRcpPaper"></div>
-      <div class="form-row">
+      <div class="form-row" style="grid-template-columns:1fr 1fr 1fr;">
         <button type="button" class="btn btn-outline" data-close="viewRcpModal">Yopish</button>
+        <button type="button" class="btn btn-danger" id="viewRcpRefundBtn" hidden>↩️ Qaytarish</button>
         <button type="button" class="btn btn-primary" id="viewRcpPrintBtn">🖨 Chop</button>
       </div>
     </div>
