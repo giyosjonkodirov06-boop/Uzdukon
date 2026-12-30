@@ -79,18 +79,32 @@
     }
   }
 
-  async function sendTelegramTo(chatId, text) {
+  function normalizePhone(val) {
+    return String(val || '').replace(/\D/g, '');
+  }
+
+  async function sendTelegramTo(chatId, text, replyMarkup = null) {
     if (!cfg.telegramBotToken || !chatId) return false;
     try {
+      const payload = { chat_id: chatId, text };
+      if (replyMarkup) payload.reply_markup = replyMarkup;
       const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.telegramBotToken)}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text }),
+        body: JSON.stringify(payload),
       });
       return res.ok;
     } catch {
       return false;
     }
+  }
+
+  async function sendTelegramContactRequest(chatId, text) {
+    return sendTelegramTo(chatId, text, {
+      keyboard: [[{ text: '📱 Kontaktni yuborish', request_contact: true }]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    });
   }
 
   async function sendTelegram(text) {
@@ -100,21 +114,52 @@
   async function findTelegramChatByToken(token) {
     if (!cfg.telegramBotToken || !token) return null;
     try {
-      const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.telegramBotToken)}/getUpdates?limit=100`);
+      const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.telegramBotToken)}/getUpdates?offset=-100&limit=100`);
       if (!res.ok) return null;
       const data = await res.json();
       if (!data.ok || !Array.isArray(data.result)) return null;
       const needle = `/start ${token}`.toLowerCase();
       for (let i = data.result.length - 1; i >= 0; i--) {
-        const msg = data.result[i]?.message;
+        const upd = data.result[i];
+        const msg = upd?.message || upd?.edited_message;
         const txt = String(msg?.text || '').trim().toLowerCase();
         if (txt === needle || txt.startsWith(`${needle} `)) {
           return {
+            updateId: upd.update_id,
             chatId: msg.chat.id,
             firstName: msg.from?.first_name || '',
             username: msg.from?.username || '',
           };
         }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function findTelegramContactByChat(chatId, afterUpdateId = 0) {
+    if (!cfg.telegramBotToken || !chatId) return null;
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.telegramBotToken)}/getUpdates?offset=-100&limit=100`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data.ok || !Array.isArray(data.result)) return null;
+      for (let i = data.result.length - 1; i >= 0; i--) {
+        const upd = data.result[i];
+        if (upd.update_id <= afterUpdateId) break;
+        const msg = upd?.message;
+        if (!msg || !msg.contact) continue;
+        if (String(msg.chat?.id) !== String(chatId)) continue;
+        // Security: only accept user's OWN contact, never a forwarded contact card
+        if (msg.contact.user_id && msg.from?.id && String(msg.contact.user_id) !== String(msg.from.id)) {
+          return { own: false, updateId: upd.update_id, phone: '' };
+        }
+        return {
+          own: true,
+          updateId: upd.update_id,
+          phone: normalizePhone(msg.contact.phone_number),
+        };
       }
       return null;
     } catch {
@@ -141,7 +186,10 @@
     sbRpc,
     sendTelegram,
     sendTelegramTo,
+    sendTelegramContactRequest,
     findTelegramChatByToken,
+    findTelegramContactByChat,
+    normalizePhone,
     botUsername: cfg.telegramBotUsername || 'MeningBotim06_bot',
   };
 })(window);
