@@ -2637,8 +2637,76 @@
     }
   });
 
+  // Pull-to-refresh for mobile browsers and Android WebView
+  function initPullToRefresh() {
+    const ind = $('ptrIndicator');
+    const txt = $('ptrText');
+    if (!ind || !txt) return;
+    let startY = 0;
+    let pulling = false;
+    let refreshing = false;
+    let activeScroller = null;
+    const THRESHOLD = 68;
+
+    document.addEventListener('touchstart', (e) => {
+      if (refreshing || e.touches.length !== 1) return;
+      if (document.querySelector('.modal-bg:not([hidden])')) return;
+      const scroller = e.target.closest('.content');
+      if (!scroller || scroller.scrollTop > 2) return;
+      if ($('shopShell').hidden && $('superShell').hidden) return;
+      activeScroller = scroller;
+      startY = e.touches[0].clientY;
+      pulling = true;
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+      if (!pulling || refreshing || !activeScroller) return;
+      if (activeScroller.scrollTop > 2) { pulling = false; return; }
+      const dy = e.touches[0].clientY - startY;
+      if (dy <= 6) {
+        ind.classList.remove('visible');
+        return;
+      }
+      const dist = Math.min(88, dy * 0.55);
+      ind.style.transition = 'none';
+      ind.style.transform = `translate(-50%, ${dist - 58}px)`;
+      ind.classList.add('visible');
+      txt.textContent = dist >= THRESHOLD * 0.8 ? 'Qo‘yib yuboring' : 'Yangilash';
+    }, { passive: true });
+
+    const finishPull = async (e) => {
+      if (!pulling) return;
+      pulling = false;
+      const endY = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientY : startY;
+      const dy = endY - startY;
+      ind.style.transition = 'transform 0.2s ease, opacity 0.2s ease';
+      if (dy >= THRESHOLD && !refreshing) {
+        refreshing = true;
+        ind.classList.add('visible', 'loading');
+        ind.style.transform = 'translate(-50%, 10px)';
+        txt.textContent = 'Yangilanmoqda...';
+        try {
+          if (!$('shopShell').hidden) await loadShopData();
+          else if (!$('superShell').hidden) await loadSuperShops();
+        } catch {}
+        ind.classList.remove('loading');
+        ind.style.transform = 'translate(-50%, -70px)';
+        ind.classList.remove('visible');
+        refreshing = false;
+      } else {
+        ind.style.transform = 'translate(-50%, -70px)';
+        ind.classList.remove('visible');
+      }
+      activeScroller = null;
+    };
+
+    document.addEventListener('touchend', finishPull, { passive: true });
+    document.addEventListener('touchcancel', finishPull, { passive: true });
+  }
+
   // Init
   bindEvents();
+  initPullToRefresh();
   if ($('shSoundBtn')) {
     $('shSoundBtn').addEventListener('click', () => {
       kassaSoundOn = !kassaSoundOn;
