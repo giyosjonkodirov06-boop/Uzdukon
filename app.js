@@ -2109,7 +2109,6 @@
         $('editStActive').value = st.active ? '1' : '0';
         $('editStaffModal').hidden = false;
         return;
-      }
       } else if (del) {
         const ok = await askIconConfirm();
         if (!ok) return;
