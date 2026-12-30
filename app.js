@@ -32,6 +32,7 @@
   let reportFrom = '';
   let reportTo = '';
   let reportSearch = '';
+  let selectedReportDay = '';
   let activeViewRcpKey = '';
   let superShops = [];
 
@@ -808,8 +809,62 @@
           : '<tr><td colspan="5" class="muted" style="text-align:center;padding:14px;">Bu davrda sotuv yo‘q</td></tr>';
       }
 
-      $('rDetailBody').innerHTML = groups.length
-        ? groups.map((g) => {
+      // Group filtered sales by date (YYYY-MM-DD)
+      const dayMap = new Map();
+      groups.forEach((g) => {
+        const dKey = g.date || (g.soldAt ? String(g.soldAt).slice(0, 10) : 'Noma’lum');
+        if (!dayMap.has(dKey)) {
+          dayMap.set(dKey, { date: dKey, count: 0, total: 0, paid: 0, debt: 0, returnedCount: 0 });
+        }
+        const dr = dayMap.get(dKey);
+        if (g.method === 'returned') {
+          dr.returnedCount += 1;
+        } else {
+          dr.count += 1;
+          dr.total += Number(g.total || 0);
+          dr.paid += Number(g.paid || 0);
+          dr.debt += Number(g.debt || 0);
+        }
+      });
+      const dayRows = Array.from(dayMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+      const fmtDay = (iso) => {
+        if (!iso || iso.length !== 10) return iso || '—';
+        const [y, m, d] = iso.split('-');
+        return `${d}.${m}.${y}`;
+      };
+
+      if (selectedReportDay && !dayMap.has(selectedReportDay)) {
+        selectedReportDay = '';
+      }
+
+      if ($('rDaysCount')) $('rDaysCount').textContent = `${dayRows.length} kun`;
+      if ($('rDaysBody')) {
+        $('rDaysBody').innerHTML = dayRows.length
+          ? dayRows.map((dr) => `
+            <tr class="rday-row" data-rday="${escapeHtml(dr.date)}">
+              <td><button type="button" class="rday-btn" data-rday="${escapeHtml(dr.date)}">📅 ${escapeHtml(fmtDay(dr.date))}</button></td>
+              <td><strong>${dr.count} ta</strong>${dr.returnedCount ? ` <span class="muted">(+${dr.returnedCount} qaytar.)</span>` : ''}</td>
+              <td style="font-weight:900;">${formatMoney(dr.total)}</td>
+              <td style="color:var(--income-l);font-weight:800;">${formatMoney(dr.paid)}</td>
+              <td style="color:${dr.debt > 0 ? 'var(--expense-l)' : 'var(--muted)'};font-weight:800;">${dr.debt > 0 ? formatMoney(dr.debt) : '—'}</td>
+            </tr>`).join('')
+          : '<tr><td colspan="5" class="muted" style="text-align:center;padding:20px;">Ma’lumot yo‘q</td></tr>';
+      }
+
+      const showDayDetail = Boolean(selectedReportDay);
+      if ($('rDaysCard')) $('rDaysCard').hidden = showDayDetail;
+      if ($('rDetailCard')) $('rDetailCard').hidden = !showDayDetail;
+
+      const dayGroups = showDayDetail
+        ? groups.filter((g) => (g.date || (g.soldAt ? String(g.soldAt).slice(0, 10) : 'Noma’lum')) === selectedReportDay)
+        : groups;
+
+      if (showDayDetail && $('rDetailTitle')) {
+        $('rDetailTitle').textContent = `📅 ${fmtDay(selectedReportDay)} — sotuvlar (${dayGroups.length} ta)`;
+      }
+
+      $('rDetailBody').innerHTML = dayGroups.length
+        ? dayGroups.map((g) => {
             const isRet = g.method === 'returned';
             const isSettled = !isRet && g.debt <= 0 && Boolean(g.settledBy);
             const discHtml = g.note ? `<div class="muted" style="color:var(--gold);font-size:11px;">${escapeHtml(g.note)}</div>` : '';
@@ -2400,11 +2455,27 @@
         renderSellView();
       });
     }
+    if ($('rDaysBody')) {
+      $('rDaysBody').addEventListener('click', (e) => {
+        const el = e.target.closest('[data-rday]');
+        if (!el) return;
+        selectedReportDay = el.dataset.rday;
+        renderShopActive();
+      });
+    }
+    if ($('rBackDaysBtn')) {
+      $('rBackDaysBtn').addEventListener('click', () => {
+        selectedReportDay = '';
+        renderShopActive();
+      });
+    }
+
     document.querySelectorAll('[data-rfilt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         reportRange = btn.dataset.rfilt;
         reportFrom = '';
         reportTo = '';
+        selectedReportDay = reportRange === 'today' ? todayISO() : '';
         if ($('rDateFrom')) $('rDateFrom').value = '';
         if ($('rDateTo')) $('rDateTo').value = '';
         document.querySelectorAll('[data-rfilt]').forEach((x) => {
@@ -2545,6 +2616,7 @@
         reportFrom = from;
         reportTo = to;
         reportRange = 'custom';
+        selectedReportDay = from === to ? from : '';
         if ($('rDateFrom')) $('rDateFrom').value = from;
         if ($('rDateTo')) $('rDateTo').value = to;
         document.querySelectorAll('[data-rfilt]').forEach((x) => {
