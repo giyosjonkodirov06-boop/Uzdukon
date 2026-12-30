@@ -123,9 +123,21 @@
   const SOUND_KEY = 'uzdokon_kassa_sound_on';
   let kassaSoundOn = localStorage.getItem(SOUND_KEY) !== '0';
   let audioCtx = null;
+  let kassaAudio = null;
+  let kassaAudioUnlocked = false;
   let ownerSalesTimer = null;
   let knownReceiptKeys = null;
   let isCheckingNewSales = false;
+
+  function getKassaAudio() {
+    if (kassaAudio) return kassaAudio;
+    try {
+      kassaAudio = new Audio('./kassa.mp3?v=20261230_10');
+      kassaAudio.preload = 'auto';
+      kassaAudio.volume = 1;
+      return kassaAudio;
+    } catch { return null; }
+  }
 
   function ensureAudioCtx() {
     try {
@@ -133,17 +145,24 @@
       if (!AC) return null;
       if (!audioCtx) audioCtx = new AC();
       if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-      return audioCtx;
-    } catch { return null; }
+    } catch {}
+    if (!kassaAudioUnlocked) {
+      const a = getKassaAudio();
+      if (a) {
+        kassaAudioUnlocked = true;
+        try {
+          a.load();
+        } catch {}
+      }
+    }
+    return audioCtx;
   }
 
-  function playCashRegisterSound() {
-    if (!kassaSoundOn) return;
+  function playSynthCashSound() {
     const ctx = ensureAudioCtx();
     if (!ctx) return;
     try {
       const now = ctx.currentTime;
-      // Short metallic drawer click / noise burst
       const bufLen = Math.floor(ctx.sampleRate * 0.055);
       const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -158,7 +177,6 @@
       noise.connect(nGain).connect(ctx.destination);
       noise.start(now);
 
-      // Classic two-tone cash register bell ("cha-ching!")
       const bell = (freq, start, dur, vol) => {
         const osc = ctx.createOscillator();
         const over = ctx.createOscillator();
@@ -178,18 +196,56 @@
         osc.stop(start + dur);
         over.stop(start + dur);
       };
-      bell(1568, now + 0.05, 0.45, 0.22); // G6
-      bell(2093, now + 0.16, 0.72, 0.28); // C7
-      bell(2637, now + 0.24, 0.85, 0.18); // E7 shimmer
+      bell(1568, now + 0.05, 0.45, 0.22);
+      bell(2093, now + 0.16, 0.72, 0.28);
+      bell(2637, now + 0.24, 0.85, 0.18);
     } catch {}
+  }
+
+  function playCashRegisterSound() {
+    if (!kassaSoundOn) return;
+    const a = getKassaAudio();
+    if (a) {
+      try {
+        a.pause();
+        a.currentTime = 0;
+        const p = a.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => playSynthCashSound());
+        }
+        return;
+      } catch {
+        playSynthCashSound();
+        return;
+      }
+    }
+    playSynthCashSound();
   }
 
   function updateSoundBtn() {
     const btn = $('shSoundBtn');
-    if (!btn) return;
-    btn.textContent = kassaSoundOn ? '🔔' : '🔇';
-    btn.title = kassaSoundOn ? 'Kassa ovozi yoqilgan (bosib o‘chirish)' : 'Kassa ovozi o‘chirilgan (bosib yoqish)';
-    btn.hidden = !session || session.mode !== 'shop' || !isShopAdmin();
+    if (btn) {
+      btn.textContent = kassaSoundOn ? '🔔' : '🔇';
+      btn.title = kassaSoundOn ? 'Kassa ovozi yoqilgan (bosib o‘chirish)' : 'Kassa ovozi o‘chirilgan (bosib yoqish)';
+      btn.hidden = !session || session.mode !== 'shop' || !isShopAdmin();
+    }
+    const sBtn = $('setSoundToggleBtn');
+    if (sBtn) {
+      sBtn.textContent = kassaSoundOn ? '🔔 Yoqilgan' : '🔇 O‘chirilgan';
+      sBtn.className = kassaSoundOn ? 'btn btn-income btn-sm' : 'btn btn-danger btn-sm';
+    }
+  }
+
+  function toggleKassaSound() {
+    kassaSoundOn = !kassaSoundOn;
+    localStorage.setItem(SOUND_KEY, kassaSoundOn ? '1' : '0');
+    updateSoundBtn();
+    if (kassaSoundOn) {
+      playCashRegisterSound();
+      toast('🔔 Kassa ovozi yoqildi!');
+    } else {
+      toast('🔇 Kassa ovozi o‘chirildi');
+    }
   }
 
   function stopOwnerSalesWatcher() {
@@ -2815,16 +2871,17 @@
   bindEvents();
   initPullToRefresh();
   if ($('shSoundBtn')) {
-    $('shSoundBtn').addEventListener('click', () => {
-      kassaSoundOn = !kassaSoundOn;
-      localStorage.setItem(SOUND_KEY, kassaSoundOn ? '1' : '0');
-      updateSoundBtn();
-      if (kassaSoundOn) {
-        playCashRegisterSound();
-        toast('🔔 Kassa ovozi yoqildi!');
-      } else {
-        toast('🔇 Kassa ovozi o‘chirildi');
-      }
+    $('shSoundBtn').addEventListener('click', toggleKassaSound);
+  }
+  if ($('setSoundToggleBtn')) {
+    $('setSoundToggleBtn').addEventListener('click', toggleKassaSound);
+  }
+  if ($('setSoundTestBtn')) {
+    $('setSoundTestBtn').addEventListener('click', () => {
+      const prev = kassaSoundOn;
+      kassaSoundOn = true;
+      playCashRegisterSound();
+      kassaSoundOn = prev;
     });
   }
   if (session?.mode === 'super') {
