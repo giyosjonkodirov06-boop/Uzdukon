@@ -337,6 +337,14 @@
       logo: '',
       phones: session?.shop?.phone ? [session.shop.phone] : [],
     };
+    const remote = session?.shop?.receipt_cfg;
+    if (remote && typeof remote === 'object' && (remote.name || remote.logo || (Array.isArray(remote.phones) && remote.phones.length))) {
+      return {
+        name: typeof remote.name === 'string' && remote.name.trim() ? remote.name.trim() : def.name,
+        logo: typeof remote.logo === 'string' ? remote.logo : '',
+        phones: Array.isArray(remote.phones) ? remote.phones.map((p) => String(p || '').trim()).filter(Boolean) : def.phones,
+      };
+    }
     try {
       const r = localStorage.getItem(receiptCfgKey());
       if (!r) return def;
@@ -349,8 +357,20 @@
     } catch { return def; }
   }
 
-  function saveReceiptCfg(cfg) {
+  async function saveReceiptCfg(cfg) {
     try { localStorage.setItem(receiptCfgKey(), JSON.stringify(cfg)); } catch {}
+    if (!session?.shop?.id) return false;
+    session.shop = { ...session.shop, receipt_cfg: cfg };
+    saveSession(session);
+    try {
+      await sbFetch(`saas_shops?id=eq.${encodeURIComponent(session.shop.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ receipt_cfg: cfg }),
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function getReceiptHeaderHtml() {
@@ -469,6 +489,19 @@
         expenses: Array.isArray(expenses) ? expenses : [],
         debts: Array.isArray(debts) ? debts : [],
       };
+      // Sync shared receipt settings (logo, name, phones) across all devices
+      try {
+        const sRows = await sbFetch(`saas_shops?select=name,phone,low_stock_limit,receipt_cfg&id=eq.${sid}&limit=1`);
+        if (Array.isArray(sRows) && sRows[0]) {
+          session.shop = { ...session.shop, ...sRows[0] };
+          saveSession(session);
+          if (sRows[0].receipt_cfg && typeof sRows[0].receipt_cfg === 'object') {
+            try { localStorage.setItem(receiptCfgKey(), JSON.stringify(sRows[0].receipt_cfg)); } catch {}
+          }
+        }
+      } catch {
+        // Column may not exist yet before running supabase-receipt-cfg.sql
+      }
       saveShopCache();
     } catch (e) {
       loadShopCache();
@@ -1154,14 +1187,16 @@
       });
     }
     if ($('shSaveReceiptForm')) {
-      $('shSaveReceiptForm').addEventListener('submit', (e) => {
+      $('shSaveReceiptForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const name = ($('rcpSetName')?.value || '').trim() || session?.shop?.name || 'MAGAZIN';
         const phones = Array.from(document.querySelectorAll('#rcpPhonesList .rcp-phone-in'))
           .map((i) => i.value.trim())
           .filter((v) => v && v.replace(/\D/g, '').length >= 7);
-        saveReceiptCfg({ name, logo: draftReceiptLogo, phones });
-        toast('Chek sozlamalari saqlandi!');
+        const synced = await saveReceiptCfg({ name, logo: draftReceiptLogo, phones });
+        toast(synced
+          ? 'Chek sozlamalari barcha qurilmalar uchun saqlandi!'
+          : 'Qurilmada saqlandi (bulutga saqlash uchun SQL ni Run qiling)');
       });
     }
 
