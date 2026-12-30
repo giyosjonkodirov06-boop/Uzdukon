@@ -8,8 +8,8 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>UzDokon SaaS — Ko‘p Magazinli Boshqaruv Tizimi</title>
-  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261230_3" />
-  <link rel="stylesheet" href="./styles.css?v=20261230_3" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261230_5" />
+  <link rel="stylesheet" href="./styles.css?v=20261230_5" />
 </head>
 <body>
   <div class="bg-fx" aria-hidden="true"></div>
@@ -59,11 +59,8 @@
 
         <form id="forgotFormStep2" class="form-stack" hidden>
           <a id="forgotTgDeepLink" href="#" class="btn btn-primary w-full" style="text-decoration:none;">
-            1. 📲 Telegram botni ochish (Start)
+            📲 Telegramdan kodni olish
           </a>
-          <button type="button" id="forgotCheckTgBtn" class="btn btn-gold w-full" hidden>
-            2. 🔑 Tasdiqlash kodini olish
-          </button>
           <div class="otp-box" id="forgotOtpInfo" hidden></div>
           <label class="field">
             <span>Tasdiqlash kodi</span>
@@ -104,11 +101,8 @@
 
         <form id="regFormStep2" class="form-stack" hidden>
           <a id="regTgDeepLink" href="#" class="btn btn-primary w-full" style="text-decoration:none;">
-            1. 📲 Telegram botni ochish (Start)
+            📲 Telegramdan kodni olish
           </a>
-          <button type="button" id="regCheckTgBtn" class="btn btn-gold w-full" hidden>
-            2. 🔑 Tasdiqlash kodini olish
-          </button>
           <div class="otp-box" id="regOtpInfo" hidden></div>
           <label class="field">
             <span>Tasdiqlash kodi</span>
@@ -221,7 +215,10 @@
           <h1 id="shTitle">Bosh sahifa</h1>
           <p id="shSub">Bugungi holat</p>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" id="shSyncBtn">🔄 Yangilash</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn btn-outline btn-sm" id="shSoundBtn" title="Kassa ovozi" hidden>🔔</button>
+          <button type="button" class="btn btn-outline btn-sm" id="shSyncBtn">🔄 Yangilash</button>
+        </div>
       </header>
 
       <main class="content">
@@ -800,8 +797,8 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="./config.js?v=20261230_3"></script>
-  <script src="./api.js?v=20261230_3"></script>
-  <script src="./app.js?v=20261230_3"></script>
+  <script src="./config.js?v=20261230_5"></script>
+  <script src="./api.js?v=20261230_5"></script>
+  <script src="./app.js?v=20261230_5"></script>
 </body>
 </html>

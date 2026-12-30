@@ -118,6 +118,129 @@
     }
   }
 
+  // ============ KASSA MUSIQASI (CASH REGISTER SOUND FOR OWNER) ============
+  const SOUND_KEY = 'uzdokon_kassa_sound_on';
+  let kassaSoundOn = localStorage.getItem(SOUND_KEY) !== '0';
+  let audioCtx = null;
+  let ownerSalesTimer = null;
+  let knownReceiptKeys = null;
+  let isCheckingNewSales = false;
+
+  function ensureAudioCtx() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch { return null; }
+  }
+
+  function playCashRegisterSound() {
+    if (!kassaSoundOn) return;
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      // Short metallic drawer click / noise burst
+      const bufLen = Math.floor(ctx.sampleRate * 0.055);
+      const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufLen; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.25));
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.18, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      noise.connect(nGain).connect(ctx.destination);
+      noise.start(now);
+
+      // Classic two-tone cash register bell ("cha-ching!")
+      const bell = (freq, start, dur, vol) => {
+        const osc = ctx.createOscillator();
+        const over = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        over.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        over.frequency.setValueAtTime(freq * 2.02, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(vol, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+        osc.connect(gain);
+        over.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        over.start(start);
+        osc.stop(start + dur);
+        over.stop(start + dur);
+      };
+      bell(1568, now + 0.05, 0.45, 0.22); // G6
+      bell(2093, now + 0.16, 0.72, 0.28); // C7
+      bell(2637, now + 0.24, 0.85, 0.18); // E7 shimmer
+    } catch {}
+  }
+
+  function updateSoundBtn() {
+    const btn = $('shSoundBtn');
+    if (!btn) return;
+    btn.textContent = kassaSoundOn ? '🔔' : '🔇';
+    btn.title = kassaSoundOn ? 'Kassa ovozi yoqilgan (bosib o‘chirish)' : 'Kassa ovozi o‘chirilgan (bosib yoqish)';
+    btn.hidden = !session || session.mode !== 'shop' || !isShopAdmin();
+  }
+
+  function stopOwnerSalesWatcher() {
+    if (ownerSalesTimer) {
+      clearInterval(ownerSalesTimer);
+      ownerSalesTimer = null;
+    }
+    knownReceiptKeys = null;
+  }
+
+  async function checkOwnerNewSales() {
+    if (isCheckingNewSales || !session || session.mode !== 'shop' || !session.shop || !isShopAdmin()) return;
+    isCheckingNewSales = true;
+    try {
+      const sid = encodeURIComponent(session.shop.id);
+      const rows = await sbFetch(`saas_income?select=id,receipt_no,total,seller_name,customer,method&shop_id=eq.${sid}&order=created_at.desc&limit=15`);
+      if (!Array.isArray(rows)) return;
+      const valid = rows.filter((x) => x.method !== 'debt_paid' && x.method !== 'returned');
+      const keys = new Set(valid.map((x) => x.receipt_no || x.id));
+      if (knownReceiptKeys === null) {
+        knownReceiptKeys = keys;
+        return;
+      }
+      const newKeys = [];
+      for (const k of keys) {
+        if (!knownReceiptKeys.has(k)) newKeys.push(k);
+      }
+      knownReceiptKeys = new Set([...knownReceiptKeys, ...keys]);
+      if (newKeys.length > 0) {
+        const firstKey = newKeys[0];
+        const matching = valid.filter((x) => (x.receipt_no || x.id) === firstKey);
+        const sum = matching.reduce((s, x) => s + Number(x.total || 0), 0);
+        const seller = matching[0]?.seller_name || 'Sotuvchi';
+        playCashRegisterSound();
+        toast(`💰 Yangi savdo! ${seller}: ${formatMoney(sum)}`);
+        await loadShopData();
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      isCheckingNewSales = false;
+    }
+  }
+
+  function startOwnerSalesWatcher() {
+    stopOwnerSalesWatcher();
+    updateSoundBtn();
+    if (!session || session.mode !== 'shop' || !isShopAdmin()) return;
+    checkOwnerNewSales();
+    ownerSalesTimer = setInterval(checkOwnerNewSales, 8000);
+  }
+
   function setAuthTab(tab) {
     stopTgPoll();
     document.querySelectorAll('.auth-tab').forEach((b) => b.classList.toggle('active', b.dataset.atab === tab));
@@ -1296,6 +1419,7 @@
         showShell('shop');
         applyShopPermissions();
         await loadShopData();
+        startOwnerSalesWatcher();
       } catch (err) {
         $('loginErr').textContent = `Xatolik: ${err.message}`;
       }
@@ -1311,17 +1435,18 @@
         pendingTgStartUpdateId = found.updateId || 0;
       }
       if (!pendingContactAsked) {
-        pendingContactAsked = true;
-        await sendTelegramContactRequest(
+        const asked = await sendTelegramContactRequest(
           pendingTgChatId,
           `👋 Assalomu alaykum!\n\nRo‘yxatdan o‘tish va akkauntingizni himoyalash uchun pastdagi «📱 Kontaktni yuborish» tugmasini bosing.`
         );
-        if ($('regOtpInfo')) {
-          $('regOtpInfo').hidden = false;
-          $('regOtpInfo').innerHTML = '📱 Endi Telegram botda <b>«Kontaktni yuborish»</b> tugmasini bosing!';
+        if (asked) {
+          pendingContactAsked = true;
+          if ($('regOtpInfo')) {
+            $('regOtpInfo').hidden = false;
+            $('regOtpInfo').innerHTML = '📱 Endi Telegram botda <b>«Kontaktni yuborish»</b> tugmasini bosing!';
+          }
+          $('regErr2').textContent = '';
         }
-        $('regErr2').textContent = '';
-        return false;
       }
       const contact = await findTelegramContactByChat(pendingTgChatId, pendingTgStartUpdateId);
       if (!contact) return false;
@@ -1386,6 +1511,23 @@
       pendingTgStartUpdateId = 0;
       pendingContactAsked = false;
       pendingContactVerified = false;
+
+      // Save OTP request to Supabase so the 24/7 Telegram Webhook can reply immediately
+      try {
+        await sbFetch('saas_tg_otp', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            token: pendingTgToken,
+            purpose: 'register',
+            login: ownerLogin,
+            expected_phone: '',
+            otp: pendingOtp,
+          }),
+        });
+      } catch {
+        // Fallback: client polling still works if saas_tg_otp table is not yet created
+      }
 
       $('regTgDeepLink').href = `tg://resolve?domain=${encodeURIComponent(botUsername)}&start=${encodeURIComponent(pendingTgToken)}`;
       if ($('regCheckTgBtn')) $('regCheckTgBtn').hidden = true;
@@ -1590,6 +1732,23 @@
         forgotContactAsked = false;
         forgotContactVerified = false;
 
+        // Save OTP request to Supabase so the 24/7 Telegram Webhook can reply immediately
+        try {
+          await sbFetch('saas_tg_otp', {
+            method: 'POST',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              token: forgotTgToken,
+              purpose: 'reset',
+              login,
+              expected_phone: forgotExpectedPhone,
+              otp: forgotOtp,
+            }),
+          });
+        } catch {
+          // Fallback: client polling still works if saas_tg_otp table is not yet created
+        }
+
         $('forgotTgDeepLink').href = `tg://resolve?domain=${encodeURIComponent(botUsername)}&start=${encodeURIComponent(forgotTgToken)}`;
         if ($('forgotCheckTgBtn')) $('forgotCheckTgBtn').hidden = true;
         if ($('forgotOtpInfo')) { $('forgotOtpInfo').hidden = true; $('forgotOtpInfo').innerHTML = ''; }
@@ -1646,7 +1805,13 @@
       $('forgotFormStep2').addEventListener('submit', async (e) => {
         e.preventDefault();
         $('forgotErr2').textContent = '';
-        if (!forgotContactVerified) {
+      if (!forgotContactVerified && forgotTgToken) {
+        try {
+          const rows = await sbFetch(`saas_tg_otp?select=verified,verified_phone&token=eq.${encodeURIComponent(forgotTgToken)}&limit=1`);
+          if (Array.isArray(rows) && rows[0]?.verified) forgotContactVerified = true;
+        } catch {}
+      }
+      if (!forgotContactVerified) {
           $('forgotErr2').textContent = 'Avval Telegram botda kontaktingizni tasdiqlang!';
           return;
         }
@@ -1683,7 +1848,17 @@
     $('regFormStep2').addEventListener('submit', async (e) => {
       e.preventDefault();
       $('regErr2').textContent = '';
-      if (!pendingReg || !pendingContactVerified) {
+      if (!pendingReg) return;
+      if (!pendingContactVerified && pendingTgToken) {
+        try {
+          const rows = await sbFetch(`saas_tg_otp?select=verified,verified_phone&token=eq.${encodeURIComponent(pendingTgToken)}&limit=1`);
+          if (Array.isArray(rows) && rows[0]?.verified) {
+            pendingContactVerified = true;
+            if (rows[0].verified_phone) pendingReg.phone = rows[0].verified_phone;
+          }
+        } catch {}
+      }
+      if (!pendingContactVerified) {
         $('regErr2').textContent = 'Avval Telegram botda kontaktingizni tasdiqlang!';
         return;
       }
@@ -1721,6 +1896,7 @@
         showShell('shop');
         applyShopPermissions();
         await loadShopData();
+        startOwnerSalesWatcher();
         toast(`${newShop.name} ochildi! 30 kun bepul faol.`);
       } catch (err) {
         $('regErr2').textContent = `Saqlash xatosi: ${err.message}`;
@@ -1776,7 +1952,7 @@
         return;
       }
       const ok = await askIconConfirm();
-      if (ok) { saveSession(null); cart = []; showShell('auth'); }
+      if (ok) { stopOwnerSalesWatcher(); saveSession(null); cart = []; showShell('auth'); }
     });
     $('shSyncBtn').addEventListener('click', loadShopData);
 
@@ -2438,6 +2614,22 @@
     }
   }
 
+  // Unlock audio on first gesture so kassa sound plays reliably on mobile/desktop
+  ['pointerdown', 'keydown'].forEach((evt) => {
+    document.addEventListener(evt, () => { ensureAudioCtx(); }, { once: true, passive: true });
+  });
+
+  // Immediately re-check Telegram OTP when user returns from Telegram app
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (typeof pendingTgToken === 'string' && pendingTgToken && !pendingContactVerified) {
+      if ($('regCheckTgBtn') && !$('regCheckTgBtn').hidden) $('regCheckTgBtn').click();
+    }
+    if (session?.mode === 'shop' && isShopAdmin()) {
+      checkOwnerNewSales();
+    }
+  });
+
   // Auto-sync offline queue when internet reconnects
   window.addEventListener('online', () => {
     if (session?.mode === 'shop' && session.shop && loadQueue().length > 0) {
@@ -2447,13 +2639,26 @@
 
   // Init
   bindEvents();
+  if ($('shSoundBtn')) {
+    $('shSoundBtn').addEventListener('click', () => {
+      kassaSoundOn = !kassaSoundOn;
+      localStorage.setItem(SOUND_KEY, kassaSoundOn ? '1' : '0');
+      updateSoundBtn();
+      if (kassaSoundOn) {
+        playCashRegisterSound();
+        toast('🔔 Kassa ovozi yoqildi!');
+      } else {
+        toast('🔇 Kassa ovozi o‘chirildi');
+      }
+    });
+  }
   if (session?.mode === 'super') {
     showShell('super');
     loadSuperShops();
   } else if (session?.mode === 'shop' && session.shop) {
     showShell('shop');
     applyShopPermissions();
-    loadShopData();
+    loadShopData().then(() => startOwnerSalesWatcher());
   } else {
     showShell('auth');
   }
