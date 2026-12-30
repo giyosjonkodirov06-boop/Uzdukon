@@ -3,7 +3,8 @@
 
   const {
     uid, todayISO, addDaysISO, formatMoney, formatDateTime, escapeHtml, slugify,
-    sbFetch, sbRpc, sendTelegram, sendTelegramTo, findTelegramChatByToken, botUsername,
+    sbFetch, sbRpc, sendTelegram, sendTelegramTo, sendTelegramContactRequest,
+    findTelegramChatByToken, findTelegramContactByChat, normalizePhone, botUsername,
   } = window.SaaSApi;
 
   const SESSION_KEY = 'uzdokon_saas_session_v1';
@@ -14,6 +15,9 @@
   let pendingOtp = null;
   let pendingTgToken = null;
   let pendingTgChatId = null;
+  let pendingTgStartUpdateId = 0;
+  let pendingContactAsked = false;
+  let pendingContactVerified = false;
   let pendingTgPoll = null;
 
   // Shop isolated state
@@ -53,6 +57,58 @@
     el.textContent = msg;
     box.appendChild(el);
     setTimeout(() => el.remove(), 2800);
+  }
+
+  function openTelegramBot(token) {
+    if (!botUsername || !token) return;
+    const tgUrl = `tg://resolve?domain=${encodeURIComponent(botUsername)}&start=${encodeURIComponent(token)}`;
+    const webUrl = `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(token)}`;
+    let appOpened = false;
+    const markOpened = () => {
+      appOpened = true;
+      cleanup();
+    };
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', markOpened);
+      window.removeEventListener('blur', markOpened);
+      clearTimeout(timer);
+    };
+    const onVis = () => { if (document.hidden) markOpened(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', markOpened);
+    window.addEventListener('blur', markOpened);
+    const timer = setTimeout(() => {
+      cleanup();
+      if (!appOpened) {
+        const w = window.open(webUrl, '_blank', 'noopener');
+        if (!w) window.location.href = webUrl;
+      }
+    }, 1200);
+    window.location.href = tgUrl;
+  }
+
+  function askIconConfirm() {
+    return new Promise((resolve) => {
+      const modal = $('iconConfirmModal');
+      const yesBtn = $('iconConfirmYes');
+      const noBtn = $('iconConfirmNo');
+      if (!modal || !yesBtn || !noBtn) { resolve(false); return; }
+      const done = (val) => {
+        modal.hidden = true;
+        yesBtn.removeEventListener('click', onYes);
+        noBtn.removeEventListener('click', onNo);
+        modal.removeEventListener('click', onBg);
+        resolve(val);
+      };
+      const onYes = () => done(true);
+      const onNo = () => done(false);
+      const onBg = (e) => { if (e.target === modal) done(false); };
+      yesBtn.addEventListener('click', onYes);
+      noBtn.addEventListener('click', onNo);
+      modal.addEventListener('click', onBg);
+      modal.hidden = false;
+    });
   }
 
   function stopTgPoll() {
@@ -150,6 +206,67 @@
     const n = loadQueue().length;
     btn.textContent = n > 0 ? `🔄 Yangilash (${n})` : '🔄 Yangilash';
   }
+  function receiptCfgKey() { return `uzdokon_receipt_cfg_${session?.shop?.id || 'none'}`; }
+
+  function loadReceiptCfg() {
+    const def = {
+      name: session?.shop?.name || 'MAGAZIN',
+      logo: '',
+      phones: session?.shop?.phone ? [session.shop.phone] : [],
+    };
+    try {
+      const r = localStorage.getItem(receiptCfgKey());
+      if (!r) return def;
+      const parsed = JSON.parse(r);
+      return {
+        name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : def.name,
+        logo: typeof parsed.logo === 'string' ? parsed.logo : '',
+        phones: Array.isArray(parsed.phones) ? parsed.phones.map((p) => String(p || '').trim()).filter(Boolean) : def.phones,
+      };
+    } catch { return def; }
+  }
+
+  function saveReceiptCfg(cfg) {
+    try { localStorage.setItem(receiptCfgKey(), JSON.stringify(cfg)); } catch {}
+  }
+
+  function getReceiptHeaderHtml() {
+    const cfg = loadReceiptCfg();
+    const logoHtml = cfg.logo
+      ? `<div style="text-align:center;margin-bottom:6px;"><img src="${cfg.logo}" alt="Logo" style="max-width:72px;max-height:72px;object-fit:contain;border-radius:8px;" /></div>`
+      : '';
+    const nameHtml = `<div style="text-align:center;font-weight:900;font-size:15px;">${escapeHtml(cfg.name.toUpperCase())}</div>`;
+    const phonesHtml = cfg.phones.length
+      ? cfg.phones.map((p) => `<div style="text-align:center;font-size:11.5px;color:#334155;">${escapeHtml(p)}</div>`).join('')
+      : '';
+    return logoHtml + nameHtml + phonesHtml;
+  }
+
+  function renderReceiptPhoneInputs(phones) {
+    const list = $('rcpPhonesList');
+    if (!list) return;
+    const rows = Array.isArray(phones) && phones.length ? phones : [''];
+    list.innerHTML = rows.map((p, idx) => `
+      <div class="rcp-phone-row">
+        <input type="tel" class="input rcp-phone-in" value="${escapeHtml(p)}" placeholder="+998 __-___-__-__" maxlength="17" data-rp-idx="${idx}" />
+        <button type="button" class="btn btn-danger btn-sm" data-rp-del="${idx}" title="O‘chirish" style="padding:8px 11px;">×</button>
+      </div>
+    `).join('');
+  }
+
+  let draftReceiptLogo = '';
+  function renderReceiptSettings() {
+    const cfg = loadReceiptCfg();
+    draftReceiptLogo = cfg.logo || '';
+    if ($('rcpSetName')) $('rcpSetName').value = cfg.name || '';
+    if ($('rcpLogoPreview')) {
+      $('rcpLogoPreview').src = draftReceiptLogo || '';
+      $('rcpLogoPreview').hidden = !draftReceiptLogo;
+    }
+    if ($('rcpLogoDelBtn')) $('rcpLogoDelBtn').hidden = !draftReceiptLogo;
+    renderReceiptPhoneInputs(cfg.phones);
+  }
+
   function saveShopCache() {
     try { localStorage.setItem(shopCacheKey(), JSON.stringify(shopData)); } catch {}
   }
@@ -580,6 +697,7 @@
         $('setInfoStatus').textContent = sh.active ? 'Faol' : 'Bloklangan';
         $('setInfoStatus').className = `badge ${sh.active ? 'ok' : 'bad'}`;
       }
+      renderReceiptSettings();
     }
   }
 
@@ -623,6 +741,8 @@
     const tot = cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
     $('shCartTotal').textContent = formatMoney(tot);
     $('shOpenReceipt').disabled = cart.length === 0;
+    if ($('shFloatCount')) $('shFloatCount').textContent = `${cart.length} ta mahsulot`;
+    if ($('shFloatTotal')) $('shFloatTotal').textContent = formatMoney(tot);
     $('shCartList').innerHTML = cart.length
       ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')
       : '<div class="muted" style="text-align:center;padding:12px;">Savat bo‘sh</div>';
@@ -641,6 +761,8 @@
     const tot = cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
     $('shCartTotal').textContent = formatMoney(tot);
     $('shOpenReceipt').disabled = cart.length === 0;
+    if ($('shFloatCount')) $('shFloatCount').textContent = `${cart.length} ta mahsulot`;
+    if ($('shFloatTotal')) $('shFloatTotal').textContent = formatMoney(tot);
     $('shCartList').innerHTML = cart.length
       ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')
       : '<div class="muted" style="text-align:center;padding:12px;">Savat bo‘sh</div>';
@@ -731,13 +853,12 @@
         const key = rBtn.dataset.viewRcp;
         const g = groupByReceipt(shopData.income).find((x) => x.key === key);
         if (!g) return;
-        const shopName = (session?.shop?.name || 'MAGAZIN').toUpperCase();
         const itemsHtml = g.items
           .map((i) => `<div class="rcp-r"><span>${escapeHtml(i.product_name)} (${i.qty} × ${formatMoney(i.price).replace(' so‘m', '')})</span><strong>${formatMoney(i.total)}</strong></div>`)
           .join('');
         const isSettled = g.debt <= 0 && Boolean(g.settledBy);
         $('viewRcpPaper').innerHTML =
-          `<div style="text-align:center;font-weight:900;font-size:15px;">${escapeHtml(shopName)}</div>` +
+          getReceiptHeaderHtml() +
           `<div style="text-align:center;font-size:11.5px;color:#475569;margin-top:2px;">${formatDateTime(g.soldAt)}</div>` +
           `<div style="font-size:12px;margin-top:6px;">Sotuvchi: <strong>${escapeHtml(g.sellerName || '—')}</strong></div>` +
           `<div style="font-size:12px;">Mijoz: <strong>${escapeHtml(g.customer || 'Oddiy mijoz')}</strong>${g.phone ? ` (${escapeHtml(g.phone)})` : ''}</div>` +
@@ -768,10 +889,8 @@
         const g = groupByReceipt(shopData.income).find((x) => x.key === activeViewRcpKey);
         if (!g) return;
         const isRet = g.method === 'returned';
-        const msg = isRet
-          ? `Qaytarishni bekor qilasizmi (Tiklash)?\n\nMijoz: ${g.customer || 'Oddiy mijoz'}\nJami: ${formatMoney(g.total)}\n\nSavdo yana hisobga qo‘shiladi va mahsulotlar ombordan ayriladi.`
-          : `Bu chekni qaytarasizmi (Vozvrat)?\n\nMijoz: ${g.customer || 'Oddiy mijoz'}\nJami: ${formatMoney(g.total)}\n\nChek xira bo‘lib ustiga chiziladi va hisobga kirmaydi. Istalgan vaqt tiklash mumkin.`;
-        if (!confirm(msg)) return;
+        const ok = await askIconConfirm();
+        if (!ok) return;
         try {
           for (const item of g.items) {
             if (!item.product_id) continue;
@@ -840,6 +959,88 @@
         });
       }
     });
+
+    // Settings: receipt header (logo, shop name, multiple editable phones)
+    if ($('rcpLogoFile')) {
+      $('rcpLogoFile').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 220;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const r = Math.min(maxDim / w, maxDim / h);
+              w = Math.max(1, Math.round(w * r));
+              h = Math.max(1, Math.round(h * r));
+            }
+            const c = document.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            draftReceiptLogo = c.toDataURL('image/png');
+            if ($('rcpLogoPreview')) {
+              $('rcpLogoPreview').src = draftReceiptLogo;
+              $('rcpLogoPreview').hidden = false;
+            }
+            if ($('rcpLogoDelBtn')) $('rcpLogoDelBtn').hidden = false;
+            toast('Logo yuklandi — saqlashni bosing!');
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      });
+    }
+    if ($('rcpLogoDelBtn')) {
+      $('rcpLogoDelBtn').addEventListener('click', () => {
+        draftReceiptLogo = '';
+        if ($('rcpLogoPreview')) {
+          $('rcpLogoPreview').src = '';
+          $('rcpLogoPreview').hidden = true;
+        }
+        $('rcpLogoDelBtn').hidden = true;
+      });
+    }
+    if ($('rcpAddPhoneBtn')) {
+      $('rcpAddPhoneBtn').addEventListener('click', () => {
+        const cur = Array.from(document.querySelectorAll('#rcpPhonesList .rcp-phone-in')).map((i) => i.value);
+        cur.push('');
+        renderReceiptPhoneInputs(cur);
+        const inputs = document.querySelectorAll('#rcpPhonesList .rcp-phone-in');
+        if (inputs.length) inputs[inputs.length - 1].focus();
+      });
+    }
+    if ($('rcpPhonesList')) {
+      $('rcpPhonesList').addEventListener('input', (e) => {
+        if (e.target.classList.contains('rcp-phone-in')) {
+          e.target.value = formatUzPhone(e.target.value);
+        }
+      });
+      $('rcpPhonesList').addEventListener('click', (e) => {
+        const del = e.target.closest('[data-rp-del]');
+        if (!del) return;
+        const idx = Number(del.dataset.rpDel);
+        const cur = Array.from(document.querySelectorAll('#rcpPhonesList .rcp-phone-in')).map((i) => i.value);
+        cur.splice(idx, 1);
+        renderReceiptPhoneInputs(cur);
+      });
+    }
+    if ($('shSaveReceiptForm')) {
+      $('shSaveReceiptForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = ($('rcpSetName')?.value || '').trim() || session?.shop?.name || 'MAGAZIN';
+        const phones = Array.from(document.querySelectorAll('#rcpPhonesList .rcp-phone-in'))
+          .map((i) => i.value.trim())
+          .filter((v) => v && v.replace(/\D/g, '').length >= 7);
+        saveReceiptCfg({ name, logo: draftReceiptLogo, phones });
+        toast('Chek sozlamalari saqlandi!');
+      });
+    }
 
     // Settings: shop info & admin credentials & CSV export
     if ($('shSaveSettingsForm')) {
@@ -1100,21 +1301,51 @@
       }
     });
 
-    // Helper to check Telegram & send 4-digit OTP directly to THAT user (NOT Super-Admin!)
+    // Helper: 1) find /start token, 2) request Telegram contact, 3) verify own contact & send 4-digit OTP
     async function trySendUserTelegramOtp() {
-      if (!pendingTgToken || !pendingOtp || pendingTgChatId) return false;
-      const found = await findTelegramChatByToken(pendingTgToken);
-      if (!found) return false;
-      pendingTgChatId = found.chatId;
+      if (!pendingTgToken || !pendingOtp || pendingContactVerified) return false;
+      if (!pendingTgChatId) {
+        const found = await findTelegramChatByToken(pendingTgToken);
+        if (!found) return false;
+        pendingTgChatId = found.chatId;
+        pendingTgStartUpdateId = found.updateId || 0;
+      }
+      if (!pendingContactAsked) {
+        pendingContactAsked = true;
+        await sendTelegramContactRequest(
+          pendingTgChatId,
+          `👋 Assalomu alaykum!\n\nRo‘yxatdan o‘tish va akkauntingizni himoyalash uchun pastdagi «📱 Kontaktni yuborish» tugmasini bosing.`
+        );
+        if ($('regOtpInfo')) {
+          $('regOtpInfo').hidden = false;
+          $('regOtpInfo').innerHTML = '📱 Endi Telegram botda <b>«Kontaktni yuborish»</b> tugmasini bosing!';
+        }
+        $('regErr2').textContent = '';
+        return false;
+      }
+      const contact = await findTelegramContactByChat(pendingTgChatId, pendingTgStartUpdateId);
+      if (!contact) return false;
+      if (!contact.own || !contact.phone) {
+        pendingTgStartUpdateId = contact.updateId;
+        await sendTelegramContactRequest(
+          pendingTgChatId,
+          '❌ Iltimos, boshqa odamning emas, o‘zingizning kontaktingizni «📱 Kontaktni yuborish» tugmasi orqali yuboring!'
+        );
+        $('regErr2').textContent = 'Faqat o‘zingizning kontaktingizni yuboring!';
+        return false;
+      }
+      pendingContactVerified = true;
+      pendingReg.phone = `+${contact.phone}`;
       stopTgPoll();
       const sent = await sendTelegramTo(
         pendingTgChatId,
-        `🔐 UzDokon SaaS tasdiqlash kodi: ${pendingOtp}\n\nLogin: ${pendingReg.ownerLogin}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`
+        `✅ Raqamingiz tasdiqlandi: ${pendingReg.phone}\n\n🔐 UzDokon SaaS tasdiqlash kodi: ${pendingOtp}\nLogin: ${pendingReg.ownerLogin}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`,
+        { remove_keyboard: true }
       );
       if (sent) {
         if ($('regOtpInfo')) {
           $('regOtpInfo').hidden = false;
-          $('regOtpInfo').innerHTML = '✅ 4 xonali kod Telegramingizga yuborildi!';
+          $('regOtpInfo').innerHTML = `✅ Raqam tasdiqlandi (${escapeHtml(pendingReg.phone)})! 4 xonali kod Telegramingizga yuborildi!`;
         }
         $('regErr2').textContent = '';
         toast('4 xonali kod Telegramingizga yuborildi!');
@@ -1152,8 +1383,12 @@
       pendingOtp = String(Math.floor(1000 + Math.random() * 9000)); // 4-digit OTP
       pendingTgToken = `reg_${Math.random().toString(36).slice(2, 10)}`;
       pendingTgChatId = null;
+      pendingTgStartUpdateId = 0;
+      pendingContactAsked = false;
+      pendingContactVerified = false;
 
-      $('regTgDeepLink').href = `https://t.me/${botUsername}?start=${pendingTgToken}`;
+      $('regTgDeepLink').href = `tg://resolve?domain=${encodeURIComponent(botUsername)}&start=${encodeURIComponent(pendingTgToken)}`;
+      if ($('regCheckTgBtn')) $('regCheckTgBtn').hidden = true;
       if ($('regOtpInfo')) { $('regOtpInfo').hidden = true; $('regOtpInfo').innerHTML = ''; }
       $('regOtpInput').value = '';
       $('regErr2').textContent = '';
@@ -1161,13 +1396,46 @@
       $('regFormStep2').hidden = false;
 
       stopTgPoll();
-      pendingTgPoll = setInterval(() => { trySendUserTelegramOtp(); }, 2000);
+      pendingTgPoll = setInterval(() => { trySendUserTelegramOtp(); }, 2500);
     });
+
+    if ($('regTgDeepLink')) {
+      $('regTgDeepLink').addEventListener('click', (e) => {
+        e.preventDefault();
+        if ($('regCheckTgBtn')) $('regCheckTgBtn').hidden = false;
+        openTelegramBot(pendingTgToken);
+      });
+    }
 
     if ($('regCheckTgBtn')) {
       $('regCheckTgBtn').addEventListener('click', async () => {
+        const btn = $('regCheckTgBtn');
+        const prev = btn.textContent;
         $('regErr2').textContent = '';
-        await trySendUserTelegramOtp();
+        btn.disabled = true;
+        btn.textContent = '⏳ Tekshirilmoqda...';
+        try {
+          if (pendingContactVerified && pendingTgChatId && pendingOtp) {
+            const resent = await sendTelegramTo(
+              pendingTgChatId,
+              `🔐 UzDokon SaaS tasdiqlash kodi: ${pendingOtp}\nLogin: ${pendingReg.ownerLogin}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`,
+              { remove_keyboard: true }
+            );
+            if (resent) {
+              toast('4 xonali kod Telegramingizga qayta yuborildi!');
+              return;
+            }
+          }
+          const ok = await trySendUserTelegramOtp();
+          if (!ok && !pendingContactAsked) {
+            $('regErr2').textContent = 'Avval botda Start tugmasini bosing, keyin «Kontaktni yuborish»ni bosing.';
+          } else if (!ok && pendingContactAsked && !pendingContactVerified) {
+            $('regErr2').textContent = 'Telegram botda «📱 Kontaktni yuborish» tugmasini bosing!';
+          }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prev;
+        }
       });
     }
 
@@ -1179,26 +1447,85 @@
       });
     }
 
-    // 3. FORGOT PASSWORD FLOW (Telegram 4-digit OTP + bcrypt reset)
+    // 3. FORGOT PASSWORD FLOW (Telegram Contact Verification + 4-digit OTP + bcrypt reset)
     let forgotLoginVal = '';
+    let forgotExpectedPhone = '';
     let forgotOtp = null;
     let forgotTgToken = null;
     let forgotTgChatId = null;
+    let forgotStartUpdateId = 0;
+    let forgotContactAsked = false;
+    let forgotContactVerified = false;
 
     async function trySendForgotTelegramOtp() {
-      if (!forgotTgToken || !forgotOtp || forgotTgChatId) return false;
-      const found = await findTelegramChatByToken(forgotTgToken);
-      if (!found) return false;
-      forgotTgChatId = found.chatId;
+      if (!forgotTgToken || !forgotOtp || forgotContactVerified) return false;
+      if (!forgotTgChatId) {
+        const found = await findTelegramChatByToken(forgotTgToken);
+        if (!found) return false;
+        forgotTgChatId = found.chatId;
+        forgotStartUpdateId = found.updateId || 0;
+      }
+      if (!forgotContactAsked) {
+        forgotContactAsked = true;
+        await sendTelegramContactRequest(
+          forgotTgChatId,
+          `🔐 Parolni tiklash uchun pastdagi «📱 Kontaktni yuborish» tugmasini bosing.\n\nLogin: ${forgotLoginVal}`
+        );
+        if ($('forgotOtpInfo')) {
+          $('forgotOtpInfo').hidden = false;
+          $('forgotOtpInfo').innerHTML = '📱 Endi Telegram botda <b>«Kontaktni yuborish»</b> tugmasini bosing!';
+        }
+        $('forgotErr2').textContent = '';
+        return false;
+      }
+      const contact = await findTelegramContactByChat(forgotTgChatId, forgotStartUpdateId);
+      if (!contact) return false;
+      if (!contact.own || !contact.phone) {
+        forgotStartUpdateId = contact.updateId;
+        await sendTelegramContactRequest(
+          forgotTgChatId,
+          '❌ Iltimos, boshqa odamning emas, o‘zingizning kontaktingizni «📱 Kontaktni yuborish» tugmasi orqali yuboring!'
+        );
+        $('forgotErr2').textContent = 'Faqat o‘zingizning kontaktingizni yuboring!';
+        return false;
+      }
+      const expected = normalizePhone(forgotExpectedPhone);
+      if (!expected) {
+        stopTgPoll();
+        await sendTelegramTo(
+          forgotTgChatId,
+          '❌ Bu akkauntga telefon raqam bog‘lanmagan. Parolni tiklash uchun administrator bilan bog‘laning.',
+          { remove_keyboard: true }
+        );
+        $('forgotErr2').textContent = 'Bu akkauntga telefon raqam bog‘lanmagan!';
+        return false;
+      }
+      if (contact.phone !== expected) {
+        stopTgPoll();
+        await sendTelegramTo(
+          forgotTgChatId,
+          '❌ Kechirasiz! Bu telefon raqam ushbu akkauntga bog‘lanmagan. Parolni tiklash rad etildi.',
+          { remove_keyboard: true }
+        );
+        if ($('forgotOtpInfo')) {
+          $('forgotOtpInfo').hidden = true;
+          $('forgotOtpInfo').innerHTML = '';
+        }
+        $('forgotErr2').textContent = 'Bu Telegram raqam ushbu akkauntga bog‘lanmagan!';
+        toast('Raqam mos kelmadi — tiklash rad etildi!', true);
+        return false;
+      }
+      forgotContactVerified = true;
       stopTgPoll();
       const sent = await sendTelegramTo(
         forgotTgChatId,
-        `🔐 UzDokon SaaS parolni tiklash kodi: ${forgotOtp}\n\nLogin: ${forgotLoginVal}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`
+        `✅ Raqamingiz tasdiqlandi!\n\n🔐 UzDokon SaaS parolni tiklash kodi: ${forgotOtp}\nLogin: ${forgotLoginVal}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`,
+        { remove_keyboard: true }
       );
       if (sent) {
         if ($('forgotOtpInfo')) {
           $('forgotOtpInfo').hidden = false;
-          $('forgotOtpInfo').innerHTML = '✅ 4 xonali kod Telegramingizga yuborildi!';
+          $('forgotOtpInfo').innerHTML = '✅ Raqam tasdiqlandi! 4 xonali kod Telegramingizga yuborildi!';
         }
         $('forgotErr2').textContent = '';
         toast('4 xonali kod Telegramingizga yuborildi!');
@@ -1240,6 +1567,17 @@
             $('forgotErr1').textContent = 'Bunday login topilmadi!';
             return;
           }
+          const rows = await sbFetch(`saas_shops?select=owner_login,phone&owner_login=ilike.${encodeURIComponent(login)}&limit=1`);
+          const shopRow = Array.isArray(rows) && rows.length ? rows[0] : null;
+          if (!shopRow) {
+            $('forgotErr1').textContent = 'Sotuvchi parolini faqat magazin egasi yangilashi mumkin!';
+            return;
+          }
+          if (!normalizePhone(shopRow.phone)) {
+            $('forgotErr1').textContent = 'Bu akkauntga telefon raqam bog‘lanmagan. Administrator bilan bog‘laning!';
+            return;
+          }
+          forgotExpectedPhone = shopRow.phone;
         } catch (err) {
           $('forgotErr1').textContent = `Xatolik: ${err.message}`;
           return;
@@ -1248,8 +1586,12 @@
         forgotOtp = String(Math.floor(1000 + Math.random() * 9000));
         forgotTgToken = `rst_${Math.random().toString(36).slice(2, 10)}`;
         forgotTgChatId = null;
+        forgotStartUpdateId = 0;
+        forgotContactAsked = false;
+        forgotContactVerified = false;
 
-        $('forgotTgDeepLink').href = `https://t.me/${botUsername}?start=${forgotTgToken}`;
+        $('forgotTgDeepLink').href = `tg://resolve?domain=${encodeURIComponent(botUsername)}&start=${encodeURIComponent(forgotTgToken)}`;
+        if ($('forgotCheckTgBtn')) $('forgotCheckTgBtn').hidden = true;
         if ($('forgotOtpInfo')) { $('forgotOtpInfo').hidden = true; $('forgotOtpInfo').innerHTML = ''; }
         $('forgotOtpInput').value = '';
         $('forgotNewPass').value = '';
@@ -1259,13 +1601,55 @@
         $('forgotFormStep2').hidden = false;
 
         stopTgPoll();
-        pendingTgPoll = setInterval(() => { trySendForgotTelegramOtp(); }, 2000);
+        pendingTgPoll = setInterval(() => { trySendForgotTelegramOtp(); }, 2500);
+      });
+    }
+    if ($('forgotTgDeepLink')) {
+      $('forgotTgDeepLink').addEventListener('click', (e) => {
+        e.preventDefault();
+        if ($('forgotCheckTgBtn')) $('forgotCheckTgBtn').hidden = false;
+        openTelegramBot(forgotTgToken);
+      });
+    }
+    if ($('forgotCheckTgBtn')) {
+      $('forgotCheckTgBtn').addEventListener('click', async () => {
+        const btn = $('forgotCheckTgBtn');
+        const prev = btn.textContent;
+        $('forgotErr2').textContent = '';
+        btn.disabled = true;
+        btn.textContent = '⏳ Tekshirilmoqda...';
+        try {
+          if (forgotContactVerified && forgotTgChatId && forgotOtp) {
+            const resent = await sendTelegramTo(
+              forgotTgChatId,
+              `🔐 UzDokon SaaS parolni tiklash kodi: ${forgotOtp}\nLogin: ${forgotLoginVal}\n\nBu kodni saytdagi tasdiqlash oynasiga kiriting.`,
+              { remove_keyboard: true }
+            );
+            if (resent) {
+              toast('4 xonali kod Telegramingizga qayta yuborildi!');
+              return;
+            }
+          }
+          const ok = await trySendForgotTelegramOtp();
+          if (!ok && !forgotContactAsked) {
+            $('forgotErr2').textContent = 'Avval botda Start tugmasini bosing, keyin «Kontaktni yuborish»ni bosing.';
+          } else if (!ok && forgotContactAsked && !forgotContactVerified) {
+            $('forgotErr2').textContent = 'Telegram botda «📱 Kontaktni yuborish» tugmasini bosing!';
+          }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prev;
+        }
       });
     }
     if ($('forgotFormStep2')) {
       $('forgotFormStep2').addEventListener('submit', async (e) => {
         e.preventDefault();
         $('forgotErr2').textContent = '';
+        if (!forgotContactVerified) {
+          $('forgotErr2').textContent = 'Avval Telegram botda kontaktingizni tasdiqlang!';
+          return;
+        }
         if ($('forgotOtpInput').value.trim() !== forgotOtp) {
           $('forgotErr2').textContent = '4 xonali tasdiqlash kodi noto‘g‘ri!';
           return;
@@ -1299,7 +1683,11 @@
     $('regFormStep2').addEventListener('submit', async (e) => {
       e.preventDefault();
       $('regErr2').textContent = '';
-      if (!pendingReg || $('regOtpInput').value.trim() !== pendingOtp) {
+      if (!pendingReg || !pendingContactVerified) {
+        $('regErr2').textContent = 'Avval Telegram botda kontaktingizni tasdiqlang!';
+        return;
+      }
+      if ($('regOtpInput').value.trim() !== pendingOtp) {
         $('regErr2').textContent = '4 xonali tasdiqlash kodi noto‘g‘ri!';
         return;
       }
@@ -1368,7 +1756,9 @@
         await sbFetch(`saas_shops?id=eq.${encodeURIComponent(tog.dataset.supTog)}`, { method: 'PATCH', body: JSON.stringify({ active: nextAct }) });
         toast(nextAct ? 'Magazin ochildi!' : 'Magazin bloklandi!');
         loadSuperShops();
-      } else if (del && confirm('Bu magazin va uning barcha ma’lumotlarini o‘chirasizmi?')) {
+      } else if (del) {
+        const ok = await askIconConfirm();
+        if (!ok) return;
         await sbFetch(`saas_shops?id=eq.${encodeURIComponent(del.dataset.supDel)}`, { method: 'DELETE' });
         toast('Magazin o‘chirildi');
         loadSuperShops();
@@ -1385,7 +1775,8 @@
         await loadSuperShops();
         return;
       }
-      if (confirm('Tizimdan chiqasizmi?')) { saveSession(null); cart = []; showShell('auth'); }
+      const ok = await askIconConfirm();
+      if (ok) { saveSession(null); cart = []; showShell('auth'); }
     });
     $('shSyncBtn').addEventListener('click', loadShopData);
 
@@ -1433,9 +1824,21 @@
     });
     $('shClearCart').addEventListener('click', () => { cart = []; renderSellView(); });
 
+    if ($('shFloatHisobBtn')) {
+      $('shFloatHisobBtn').addEventListener('click', () => {
+        const card = $('shCartCard');
+        if (!card) return;
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.classList.remove('hisob-flash');
+        void card.offsetWidth;
+        card.classList.add('hisob-flash');
+        setTimeout(() => card.classList.remove('hisob-flash'), 1200);
+      });
+    }
+
     $('shOpenReceipt').addEventListener('click', () => {
       const tot = getRawCartTotal();
-      $('rcpPaper').innerHTML = `<div style="text-align:center;font-weight:900;">${escapeHtml(session.shop.name.toUpperCase())}</div><hr class="rcp-hr"/>` +
+      $('rcpPaper').innerHTML = getReceiptHeaderHtml() + `<hr class="rcp-hr"/>` +
         cart.map((c) => `<div class="rcp-r"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('') +
         `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(tot)}</span></div>`;
       $('rcpDiscPct').value = '';
@@ -1450,7 +1853,9 @@
     $('rcpFinalIn').addEventListener('input', syncRcpFromFinal);
     $('rcpPaidIn').addEventListener('input', updateRcpCalc);
 
+    let isSavingSale = false;
     $('rcpConfirmBtn').addEventListener('click', async () => {
+      if (isSavingSale || !cart.length) return;
       const rawTotal = getRawCartTotal();
       const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
       const discAmt = Math.max(0, rawTotal - finalTotal);
@@ -1463,90 +1868,106 @@
         toast('Nasiya uchun ism va telefon shart!', true);
         return;
       }
-      const rcpNo = uid('rcp');
-      const nowISO = new Date().toISOString();
-      const dateStr = todayISO();
-      const summary = cart.map((c) => `${c.name} (${c.qty})`).join(', ');
-      const discNote = discAmt > 0 ? `Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : '';
 
-      // Build income rows, stock updates, and optional debt row
-      let remainingFinal = finalTotal;
-      const incomeRows = [];
-      const stockUpdates = [];
-      for (let i = 0; i < cart.length; i++) {
-        const c = cart[i];
-        const lineRaw = Math.round(c.qty * c.price);
-        let lineTotal;
-        if (i === cart.length - 1) {
-          lineTotal = Math.max(0, remainingFinal);
-        } else {
-          lineTotal = rawTotal > 0 ? Math.round((lineRaw / rawTotal) * finalTotal) : 0;
-          remainingFinal -= lineTotal;
-        }
-        const prod = shopData.products.find((p) => p.id === c.id);
-        if (prod) {
-          prod.stock = Math.max(0, Number((Number(prod.stock) - c.qty).toFixed(3)));
-          stockUpdates.push({ id: prod.id, stock: prod.stock });
-        }
-        incomeRows.push({
-          id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: c.id,
-          product_name: c.name, unit: c.unit, qty: c.qty, price: c.price, total: lineTotal,
-          paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
-          method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
-          date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
-          seller_id: session.user.id, seller_name: session.user.name,
-        });
-      }
-      const debtRow = debt > 0
-        ? {
-            id: uid('dbt'), shop_id: session.shop.id, receipt_no: rcpNo, customer, phone,
-            items_summary: summary, total: finalTotal, paid, remaining: debt, date: dateStr, sold_at: nowISO,
-            seller_id: session.user.id, seller_name: session.user.name, note: discNote,
-            payments: paid > 0 ? [{ amount: paid, date: dateStr, time: nowISO, by: session.user.name }] : [],
-          }
-        : null;
+      isSavingSale = true;
+      const confirmBtn = $('rcpConfirmBtn');
+      const prevLabel = confirmBtn.textContent;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = '⏳ Saqlanmoqda...';
 
-      let savedOffline = false;
       try {
-        for (const su of stockUpdates) {
-          await sbFetch(`saas_products?id=eq.${encodeURIComponent(su.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ stock: su.stock }),
-          });
-        }
-        for (const row of incomeRows) {
-          await sbFetch('saas_income', {
-            method: 'POST', headers: { Prefer: 'return=minimal' },
-            body: JSON.stringify(row),
-          });
-        }
-        if (debtRow) {
-          await sbFetch('saas_debts', {
-            method: 'POST', headers: { Prefer: 'return=minimal' },
-            body: JSON.stringify(debtRow),
-          });
-        }
-      } catch {
-        // Offline queue fallback: save locally and sync automatically when internet returns
-        const q = loadQueue();
-        q.push({ stockUpdates, incomeRows, debtRow, createdAt: nowISO });
-        saveQueue(q);
-        shopData.income = [...incomeRows, ...shopData.income];
-        if (debtRow) shopData.debts = [debtRow, ...shopData.debts];
-        saveShopCache();
-        savedOffline = true;
-      }
+        const cartSnapshot = cart.slice();
+        cart = [];
+        $('shOpenReceipt').disabled = true;
 
-      cart = [];
-      $('shCustomer').value = '';
-      $('shPhone').value = '';
-      $('rcpModal').hidden = true;
-      if (savedOffline) {
-        toast('Internet yo‘q — savdo oflayn saqlandi! Internet kelganda yuboriladi.');
-        renderShopActive();
-      } else {
-        toast(debt > 0 ? `Saqlandi! Naqd: ${formatMoney(paid)}, Nasiya: ${formatMoney(debt)}` : 'Sotuv saqlandi!');
-        await loadShopData();
+        const rcpNo = uid('rcp');
+        const nowISO = new Date().toISOString();
+        const dateStr = todayISO();
+        const summary = cartSnapshot.map((c) => `${c.name} (${c.qty})`).join(', ');
+        const discNote = discAmt > 0 ? `Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : '';
+
+        // Build income rows, stock updates, and optional debt row
+        let remainingFinal = finalTotal;
+        const incomeRows = [];
+        const stockUpdates = [];
+        for (let i = 0; i < cartSnapshot.length; i++) {
+          const c = cartSnapshot[i];
+          const lineRaw = Math.round(c.qty * c.price);
+          let lineTotal;
+          if (i === cartSnapshot.length - 1) {
+            lineTotal = Math.max(0, remainingFinal);
+          } else {
+            lineTotal = rawTotal > 0 ? Math.round((lineRaw / rawTotal) * finalTotal) : 0;
+            remainingFinal -= lineTotal;
+          }
+          const prod = shopData.products.find((p) => p.id === c.id);
+          if (prod) {
+            prod.stock = Math.max(0, Number((Number(prod.stock) - c.qty).toFixed(3)));
+            stockUpdates.push({ id: prod.id, stock: prod.stock });
+          }
+          incomeRows.push({
+            id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: c.id,
+            product_name: c.name, unit: c.unit, qty: c.qty, price: c.price, total: lineTotal,
+            paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
+            method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
+            date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
+            seller_id: session.user.id, seller_name: session.user.name,
+          });
+        }
+        const debtRow = debt > 0
+          ? {
+              id: uid('dbt'), shop_id: session.shop.id, receipt_no: rcpNo, customer, phone,
+              items_summary: summary, total: finalTotal, paid, remaining: debt, date: dateStr, sold_at: nowISO,
+              seller_id: session.user.id, seller_name: session.user.name, note: discNote,
+              payments: paid > 0 ? [{ amount: paid, date: dateStr, time: nowISO, by: session.user.name }] : [],
+            }
+          : null;
+
+        let savedOffline = false;
+        try {
+          for (const su of stockUpdates) {
+            await sbFetch(`saas_products?id=eq.${encodeURIComponent(su.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ stock: su.stock }),
+            });
+          }
+          for (const row of incomeRows) {
+            await sbFetch('saas_income', {
+              method: 'POST', headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify(row),
+            });
+          }
+          if (debtRow) {
+            await sbFetch('saas_debts', {
+              method: 'POST', headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify(debtRow),
+            });
+          }
+        } catch {
+          // Offline queue fallback: save locally and sync automatically when internet returns
+          const q = loadQueue();
+          q.push({ stockUpdates, incomeRows, debtRow, createdAt: nowISO });
+          saveQueue(q);
+          shopData.income = [...incomeRows, ...shopData.income];
+          if (debtRow) shopData.debts = [debtRow, ...shopData.debts];
+          saveShopCache();
+          savedOffline = true;
+        }
+
+        $('shCustomer').value = '';
+        $('shPhone').value = '';
+        $('rcpModal').hidden = true;
+        if (savedOffline) {
+          toast('Internet yo‘q — savdo oflayn saqlandi! Internet kelganda yuboriladi.');
+          renderShopActive();
+        } else {
+          toast(debt > 0 ? `Saqlandi! Naqd: ${formatMoney(paid)}, Nasiya: ${formatMoney(debt)}` : 'Sotuv saqlandi!');
+          await loadShopData();
+        }
+      } finally {
+        isSavingSale = false;
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = prevLabel;
       }
     });
 
@@ -1689,9 +2110,13 @@
         $('editStaffModal').hidden = false;
         return;
       }
-      if (!del || !confirm('Sotuvchini o‘chirasizmi?')) return;
-      await sbFetch(`saas_staff?id=eq.${encodeURIComponent(del.dataset.delSt)}`, { method: 'DELETE' });
-      await loadShopData();
+      } else if (del) {
+        const ok = await askIconConfirm();
+        if (!ok) return;
+        await sbFetch(`saas_staff?id=eq.${encodeURIComponent(del.dataset.delSt)}`, { method: 'DELETE' });
+        await loadShopData();
+        return;
+      }
     });
     $('editStaffForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1776,9 +2201,155 @@
           x.classList.toggle('btn-primary', x === btn);
           x.classList.toggle('btn-outline', x !== btn);
         });
+        if ($('rCalendarBtn')) {
+          $('rCalendarBtn').classList.remove('btn-primary');
+          $('rCalendarBtn').classList.add('btn-outline');
+          $('rCalendarBtn').textContent = '📅 Kalendar';
+        }
         renderShopActive();
       });
     });
+
+    // Report interactive Calendar modal (single day or range)
+    const UZ_MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'];
+    let calYear = new Date().getFullYear();
+    let calMonth = new Date().getMonth();
+    let calStart = '';
+    let calEnd = '';
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function toISODate(y, m, d) { return `${y}-${pad2(m + 1)}-${pad2(d)}`; }
+    function updateCalSelLabel() {
+      const lbl = $('rCalSelLabel');
+      if (!lbl) return;
+      if (!calStart) lbl.textContent = 'Kun yoki oraliqni tanlang';
+      else if (!calEnd || calEnd === calStart) lbl.textContent = calStart;
+      else lbl.textContent = `${calStart} — ${calEnd}`;
+    }
+    function renderCalGrid() {
+      const grid = $('rCalGrid');
+      const title = $('rCalTitle');
+      if (!grid || !title) return;
+      title.textContent = `${UZ_MONTHS[calMonth]} ${calYear}`;
+      const firstDay = new Date(calYear, calMonth, 1).getDay(); // 0=Sun..6=Sat
+      const startOffset = (firstDay + 6) % 7; // Mon=0..Sun=6
+      const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+      const prevDays = new Date(calYear, calMonth, 0).getDate();
+      const todayStr = todayISO();
+      const cells = [];
+
+      for (let i = startOffset - 1; i >= 0; i--) {
+        cells.push(`<button type="button" class="cal-day muted" disabled>${prevDays - i}</button>`);
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const iso = toISODate(calYear, calMonth, d);
+        const cls = ['cal-day'];
+        if (iso === todayStr) cls.push('today');
+        const isStart = calStart && iso === calStart;
+        const isEnd = calEnd && iso === calEnd;
+        if (isStart || isEnd) cls.push('selected');
+        else if (calStart && calEnd && iso > calStart && iso < calEnd) cls.push('in-range');
+        cells.push(`<button type="button" class="${cls.join(' ')}" data-cdate="${iso}">${d}</button>`);
+      }
+      const rem = (7 - (cells.length % 7)) % 7;
+      for (let i = 1; i <= rem; i++) {
+        cells.push(`<button type="button" class="cal-day muted" disabled>${i}</button>`);
+      }
+      grid.innerHTML = cells.join('');
+      updateCalSelLabel();
+    }
+
+    if ($('rCalendarBtn')) {
+      $('rCalendarBtn').addEventListener('click', () => {
+        calStart = reportFrom || '';
+        calEnd = reportTo || '';
+        const ref = calStart ? new Date(`${calStart}T00:00:00`) : new Date();
+        if (!Number.isNaN(ref.getTime())) {
+          calYear = ref.getFullYear();
+          calMonth = ref.getMonth();
+        }
+        renderCalGrid();
+        $('rCalModal').hidden = false;
+      });
+    }
+    if ($('rCalPrev')) {
+      $('rCalPrev').addEventListener('click', () => {
+        calMonth -= 1;
+        if (calMonth < 0) { calMonth = 11; calYear -= 1; }
+        renderCalGrid();
+      });
+    }
+    if ($('rCalNext')) {
+      $('rCalNext').addEventListener('click', () => {
+        calMonth += 1;
+        if (calMonth > 11) { calMonth = 0; calYear += 1; }
+        renderCalGrid();
+      });
+    }
+    if ($('rCalGrid')) {
+      $('rCalGrid').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-cdate]');
+        if (!b) return;
+        const picked = b.dataset.cdate;
+        if (!calStart || (calStart && calEnd && calEnd !== calStart)) {
+          calStart = picked;
+          calEnd = '';
+        } else if (picked === calStart) {
+          calEnd = picked;
+        } else if (picked < calStart) {
+          calEnd = calStart;
+          calStart = picked;
+        } else {
+          calEnd = picked;
+        }
+        renderCalGrid();
+      });
+    }
+    if ($('rCalClear')) {
+      $('rCalClear').addEventListener('click', () => {
+        calStart = '';
+        calEnd = '';
+        reportFrom = '';
+        reportTo = '';
+        reportRange = 'all';
+        if ($('rDateFrom')) $('rDateFrom').value = '';
+        if ($('rDateTo')) $('rDateTo').value = '';
+        document.querySelectorAll('[data-rfilt]').forEach((x) => {
+          x.classList.toggle('btn-primary', x.dataset.rfilt === 'all');
+          x.classList.toggle('btn-outline', x.dataset.rfilt !== 'all');
+        });
+        if ($('rCalendarBtn')) {
+          $('rCalendarBtn').classList.remove('btn-primary');
+          $('rCalendarBtn').classList.add('btn-outline');
+          $('rCalendarBtn').textContent = '📅 Kalendar';
+        }
+        $('rCalModal').hidden = true;
+        renderShopActive();
+      });
+    }
+    if ($('rCalApply')) {
+      $('rCalApply').addEventListener('click', () => {
+        if (!calStart) { $('rCalModal').hidden = true; return; }
+        const from = calStart;
+        const to = calEnd || calStart;
+        reportFrom = from;
+        reportTo = to;
+        reportRange = 'custom';
+        if ($('rDateFrom')) $('rDateFrom').value = from;
+        if ($('rDateTo')) $('rDateTo').value = to;
+        document.querySelectorAll('[data-rfilt]').forEach((x) => {
+          x.classList.remove('btn-primary');
+          x.classList.add('btn-outline');
+        });
+        if ($('rCalendarBtn')) {
+          $('rCalendarBtn').classList.add('btn-primary');
+          $('rCalendarBtn').classList.remove('btn-outline');
+          $('rCalendarBtn').textContent = from === to ? `📅 ${from}` : `📅 ${from} — ${to}`;
+        }
+        $('rCalModal').hidden = true;
+        renderShopActive();
+      });
+    }
     if ($('rSearchIn')) $('rSearchIn').addEventListener('input', (e) => { reportSearch = e.target.value; renderShopActive(); });
     if ($('rDateFrom')) $('rDateFrom').addEventListener('change', (e) => { reportFrom = e.target.value; reportRange = 'custom'; renderShopActive(); });
     if ($('rDateTo')) $('rDateTo').addEventListener('change', (e) => { reportTo = e.target.value; reportRange = 'custom'; renderShopActive(); });
@@ -1792,7 +2363,7 @@
         const cust = $('rcpCustIn').value.trim() || $('shCustomer').value.trim();
         const w = window.open('', '_blank', 'width=340,height=520');
         if (!w) { toast('Brauzer chop oynasini blokladi', true); return; }
-        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Chek</title><style>body{font-family:monospace;font-size:12px;width:280px;margin:0 auto;padding:8px;}h3{text-align:center;margin:4px 0;}hr{border:none;border-top:1px dashed #333;margin:6px 0;}.r{display:flex;justify-content:space-between;margin:3px 0;}</style></head><body><h3>${escapeHtml(session.shop.name.toUpperCase())}</h3><div style="text-align:center;">${formatDateTime(new Date().toISOString())}</div>${cust ? `<div style="text-align:center;">Mijoz: ${escapeHtml(cust)}</div>` : ''}<hr/>${cart.map((c) => `<div class="r"><span>${escapeHtml(c.name)} x${c.qty}</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')}<hr/>${discAmt > 0 ? `<div class="r"><span>Asosiy:</span><span>${formatMoney(rawTotal)}</span></div><div class="r"><span>Chegirma:</span><span>−${formatMoney(discAmt)}</span></div>` : ''}<div class="r" style="font-size:14px;"><strong>JAMI:</strong><strong>${formatMoney(finalTotal)}</strong></div><div class="r"><span>To‘landi:</span><span>${formatMoney(paid)}</span></div>${debt > 0 ? `<div class="r"><strong>Nasiya:</strong><strong>${formatMoney(debt)}</strong></div>` : ''}<hr/><div style="text-align:center;">Xaridingiz uchun rahmat!</div><script>window.print();setTimeout(()=>window.close(),300);</script></body></html>`);
+        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Chek</title><style>body{font-family:monospace;font-size:12px;width:280px;margin:0 auto;padding:8px;}h3{text-align:center;margin:4px 0;}hr{border:none;border-top:1px dashed #333;margin:6px 0;}.r{display:flex;justify-content:space-between;margin:3px 0;}</style></head><body>${getReceiptHeaderHtml()}<div style="text-align:center;">${formatDateTime(new Date().toISOString())}</div>${cust ? `<div style="text-align:center;">Mijoz: ${escapeHtml(cust)}</div>` : ''}<hr/>${cart.map((c) => `<div class="r"><span>${escapeHtml(c.name)} x${c.qty}</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')}<hr/>${discAmt > 0 ? `<div class="r"><span>Asosiy:</span><span>${formatMoney(rawTotal)}</span></div><div class="r"><span>Chegirma:</span><span>−${formatMoney(discAmt)}</span></div>` : ''}<div class="r" style="font-size:14px;"><strong>JAMI:</strong><strong>${formatMoney(finalTotal)}</strong></div><div class="r"><span>To‘landi:</span><span>${formatMoney(paid)}</span></div>${debt > 0 ? `<div class="r"><strong>Nasiya:</strong><strong>${formatMoney(debt)}</strong></div>` : ''}<hr/><div style="text-align:center;">Xaridingiz uchun rahmat!</div><script>window.print();setTimeout(()=>window.close(),300);</script></body></html>`);
         w.document.close();
       });
     }
@@ -1804,13 +2375,14 @@
       if (addBtn) {
         const p = shopData.products.find((x) => x.id === addBtn.dataset.addPr);
         if (!p) return;
-        const val = prompt(`${p.name} — nechta (${p.unit}) kirim qilinsin?`, '10');
-        const qty = Number(val);
-        if (!(qty > 0)) return;
-        const newStock = Number((Number(p.stock || 0) + qty).toFixed(2));
-        await sbFetch(`saas_products?id=eq.${encodeURIComponent(p.id)}`, { method: 'PATCH', body: JSON.stringify({ stock: newStock }) });
-        toast(`${p.name}: +${qty} ${p.unit} qo‘shildi!`);
-        await loadShopData();
+        if ($('addStockProdId')) $('addStockProdId').value = p.id;
+        if ($('addStockProdInfo')) $('addStockProdInfo').textContent = `${p.emoji || '📦'} ${p.name}`;
+        if ($('addStockQtyLbl')) $('addStockQtyLbl').textContent = `Miqdor (${p.unit || 'dona'})`;
+        if ($('addStockQty')) $('addStockQty').value = '10';
+        if ($('addStockModal')) {
+          $('addStockModal').hidden = false;
+          setTimeout(() => $('addStockQty')?.select(), 50);
+        }
         return;
       }
       if (editBtn) {
@@ -1826,10 +2398,26 @@
         $('editProdModal').hidden = false;
         return;
       }
-      if (!del || !confirm('Mahsulotni o‘chirasizmi?')) return;
+      if (!del) return;
+      const ok = await askIconConfirm();
+      if (!ok) return;
       await sbFetch(`saas_products?id=eq.${encodeURIComponent(del.dataset.delPr)}`, { method: 'DELETE' });
       await loadShopData();
     });
+    if ($('addStockForm')) {
+      $('addStockForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pid = $('addStockProdId').value;
+        const qty = Number($('addStockQty').value);
+        const p = shopData.products.find((x) => x.id === pid);
+        if (!p || !(qty > 0)) return;
+        const newStock = Number((Number(p.stock || 0) + qty).toFixed(2));
+        await sbFetch(`saas_products?id=eq.${encodeURIComponent(p.id)}`, { method: 'PATCH', body: JSON.stringify({ stock: newStock }) });
+        $('addStockModal').hidden = true;
+        toast(`${p.name}: +${qty} ${p.unit} qo‘shildi!`);
+        await loadShopData();
+      });
+    }
     if ($('editProdForm')) {
       $('editProdForm').addEventListener('submit', async (e) => {
         e.preventDefault();
