@@ -8,14 +8,14 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="UzDokon" />
-  <link rel="manifest" href="./manifest.json?v=20261231_1" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png?v=20261231_1" />
+  <link rel="manifest" href="./manifest.json?v=20261231_2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png?v=20261231_2" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>UzDokon SaaS — Ko‘p Magazinli Boshqaruv Tizimi</title>
-  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261231_1" />
-  <link rel="stylesheet" href="./styles.css?v=20261231_1" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261231_2" />
+  <link rel="stylesheet" href="./styles.css?v=20261231_2" />
 </head>
 <body>
   <div class="bg-fx" aria-hidden="true"></div>
@@ -244,10 +244,47 @@
             <div class="kpi gold" id="dProfCard"><span>Sof foyda</span><strong id="dProf">0 so‘m</strong></div>
             <div class="kpi blue"><span>Ombordagi tovar</span><strong id="dStock">0</strong></div>
           </div>
-          <article class="card">
-            <div class="card-head"><h2>Oxirgi sotuvlar (1 mijoz = 1 bo‘lak)</h2></div>
-            <div class="table-wrap"><table class="tbl"><thead><tr><th>Vaqt</th><th>Mijoz</th><th style="text-align:center;">Chek</th><th>Jami</th><th>Naqd</th><th>Nasiya</th></tr></thead><tbody id="dRecentBody"></tbody></table></div>
-          </article>
+          <div class="dash-grid">
+            <div class="dash-main">
+              <article class="card">
+                <div class="card-head"><h2>Oxirgi sotuvlar (1 mijoz = 1 bo‘lak)</h2></div>
+                <div class="table-wrap"><table class="tbl"><thead><tr><th>Vaqt</th><th>Mijoz</th><th style="text-align:center;">Chek</th><th>Jami</th><th>Naqd</th><th>Nasiya</th></tr></thead><tbody id="dRecentBody"></tbody></table></div>
+              </article>
+            </div>
+            <aside class="card fx-card" id="fxCard">
+              <div class="card-head" style="margin-bottom:10px;">
+                <h2>💱 Valyuta konverter</h2>
+                <a href="https://bank.uz/uz/currency/converter" target="_blank" rel="noopener" class="btn btn-outline btn-sm" style="text-decoration:none;">bank.uz ↗</a>
+              </div>
+              <div class="fx-rates" id="fxRatesRow">
+                <div class="fx-rate-chip"><span>USD</span><strong id="fxUsdRate">—</strong></div>
+                <div class="fx-rate-chip"><span>EUR</span><strong id="fxEurRate">—</strong></div>
+                <div class="fx-rate-chip"><span>RUB</span><strong id="fxRubRate">—</strong></div>
+              </div>
+              <div class="form-stack" style="gap:9px;margin-top:10px;">
+                <label class="field">
+                  <span>Valyuta</span>
+                  <select id="fxCcy" class="input">
+                    <option value="USD">🇺🇸 USD — AQSh dollari</option>
+                    <option value="EUR">🇪🇺 EUR — Yevro</option>
+                    <option value="RUB">🇷🇺 RUB — Rossiya rubli</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span id="fxFromLbl">USD miqdori</span>
+                  <input type="number" id="fxFromIn" class="input" min="0" step="any" value="1" inputmode="decimal" />
+                </label>
+                <label class="field">
+                  <span>So‘m (UZS)</span>
+                  <input type="number" id="fxUzsIn" class="input" min="0" step="any" inputmode="decimal" style="color:var(--income-l);font-weight:900;" />
+                </label>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span class="muted" id="fxUpdatedTxt" style="font-size:11.5px;">Kurs yuklanmoqda...</span>
+                  <button type="button" class="btn btn-outline btn-sm" id="fxRefreshBtn" title="Kursni yangilash">🔄</button>
+                </div>
+              </div>
+            </aside>
+          </div>
         </section>
 
         <!-- SELL (POS + CART) -->
@@ -828,13 +865,13 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="./config.js?v=20261231_1"></script>
-  <script src="./api.js?v=20261231_1"></script>
-  <script src="./app.js?v=20261231_1"></script>
+  <script src="./config.js?v=20261231_2"></script>
+  <script src="./api.js?v=20261231_2"></script>
+  <script src="./app.js?v=20261231_2"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261231_1').catch(function () {});
+        navigator.serviceWorker.register('./sw.js?v=20261231_2').catch(function () {});
       });
     }
   </script>

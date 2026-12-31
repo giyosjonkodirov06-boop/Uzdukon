@@ -2923,9 +2923,83 @@
     document.addEventListener('touchcancel', finishPull, { passive: true });
   }
 
+  // Currency Converter widget (Dashboard right panel)
+  const FX_CACHE_KEY = 'uzdokon_fx_rates_v1';
+  let fxRates = { USD: 12150, EUR: 12880, RUB: 147 };
+  let fxLastUpdated = '';
+
+  function loadFxCache() {
+    try {
+      const r = JSON.parse(localStorage.getItem(FX_CACHE_KEY) || 'null');
+      if (r && r.rates && r.rates.USD) {
+        fxRates = r.rates;
+        fxLastUpdated = r.updated || '';
+      }
+    } catch {}
+  }
+
+  function renderFxRates() {
+    if ($('fxUsdRate')) $('fxUsdRate').textContent = Math.round(fxRates.USD).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    if ($('fxEurRate')) $('fxEurRate').textContent = Math.round(fxRates.EUR).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    if ($('fxRubRate')) $('fxRubRate').textContent = Math.round(fxRates.RUB).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    const ccy = $('fxCcy')?.value || 'USD';
+    if ($('fxFromLbl')) $('fxFromLbl').textContent = `${ccy} miqdori`;
+    const fromVal = Number($('fxFromIn')?.value);
+    if ($('fxUzsIn') && Number.isFinite(fromVal)) {
+      $('fxUzsIn').value = Math.round(fromVal * (fxRates[ccy] || 1));
+    }
+    if ($('fxUpdatedTxt')) {
+      $('fxUpdatedTxt').textContent = fxLastUpdated ? `Yangilandi: ${fxLastUpdated}` : 'Oflayn kurs';
+    }
+  }
+
+  async function fetchFxRates(showToast = false) {
+    loadFxCache();
+    renderFxRates();
+    try {
+      const res = await fetch('https://open.er-api.com/v6/latest/USD');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data?.rates?.UZS && data?.rates?.EUR && data?.rates?.RUB) {
+        const uzs = Number(data.rates.UZS);
+        fxRates = {
+          USD: uzs,
+          EUR: uzs / Number(data.rates.EUR),
+          RUB: uzs / Number(data.rates.RUB),
+        };
+        const d = new Date();
+        fxLastUpdated = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        try { localStorage.setItem(FX_CACHE_KEY, JSON.stringify({ rates: fxRates, updated: fxLastUpdated })); } catch {}
+        renderFxRates();
+        if (showToast) toast('Valyuta kurslari yangilandi!');
+      }
+    } catch {
+      if (showToast) toast('Kursni yangilab bo‘lmadi (oflayn)', true);
+    }
+  }
+
+  function initFxWidget() {
+    if (!$('fxCard')) return;
+    fetchFxRates(false);
+    $('fxCcy')?.addEventListener('change', () => renderFxRates());
+    $('fxFromIn')?.addEventListener('input', () => {
+      const ccy = $('fxCcy')?.value || 'USD';
+      const v = Number($('fxFromIn').value);
+      if ($('fxUzsIn')) $('fxUzsIn').value = Number.isFinite(v) && v >= 0 ? Math.round(v * (fxRates[ccy] || 1)) : '';
+    });
+    $('fxUzsIn')?.addEventListener('input', () => {
+      const ccy = $('fxCcy')?.value || 'USD';
+      const v = Number($('fxUzsIn').value);
+      const rate = fxRates[ccy] || 1;
+      if ($('fxFromIn')) $('fxFromIn').value = Number.isFinite(v) && v >= 0 ? Number((v / rate).toFixed(2)) : '';
+    });
+    $('fxRefreshBtn')?.addEventListener('click', () => fetchFxRates(true));
+  }
+
   // Init
   bindEvents();
   initPullToRefresh();
+  initFxWidget();
   if ($('shSoundBtn')) {
     $('shSoundBtn').addEventListener('click', toggleKassaSound);
   }
