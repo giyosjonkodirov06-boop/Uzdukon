@@ -703,11 +703,23 @@
 
       const tInc = shopData.income.filter((x) => inDashRange(x.date) && x.method !== 'debt_paid' && x.method !== 'returned').reduce((s, x) => s + Number(x.total || 0), 0);
       const tExp = shopData.expenses.filter((x) => inDashRange(x.date)).reduce((s, x) => s + Number(x.total || 0), 0);
-      const stockUnits = shopData.products.reduce((s, p) => s + (Number(p.stock) || 0), 0);
+      const unitMap = new Map();
+      shopData.products.forEach((p) => {
+        const u = String(p.unit || 'dona').trim() || 'dona';
+        const val = Number(p.stock) || 0;
+        unitMap.set(u, Number(((unitMap.get(u) || 0) + val).toFixed(3)));
+      });
+      const stockParts = Array.from(unitMap.entries())
+        .filter(([, v]) => v !== 0)
+        .map(([u, v]) => `${v} ${escapeHtml(u)}`);
       $('dInc').textContent = formatMoney(tInc);
       $('dExp').textContent = formatMoney(tExp);
       $('dProf').textContent = formatMoney(tInc - tExp);
-      $('dStock').textContent = `${stockUnits} birlik`;
+      $('dStock').innerHTML = stockParts.length
+        ? stockParts.join(' <span style="opacity:0.5;">·</span> ')
+        : '0 dona';
+      $('dStock').style.fontSize = stockParts.length > 1 ? '17px' : '';
+      $('dStock').style.lineHeight = stockParts.length > 1 ? '1.35' : '';
 
       const groups = groupByReceipt(shopData.income).filter((g) => inDashRange(g.date)).slice(0, 20);
       $('dRecentBody').innerHTML = groups.length
@@ -968,6 +980,17 @@
     }
   }
 
+  const MEASURABLE_UNITS = new Set(['kg', 'g', 'm', 'sm', 'litr', 'kv.m']);
+  function isMeasurableUnit(unit) {
+    return MEASURABLE_UNITS.has(String(unit || '').trim().toLowerCase());
+  }
+  function getCartItemTotal(c) {
+    if (c.customTotal !== null && c.customTotal !== undefined && Number.isFinite(Number(c.customTotal))) {
+      return Math.max(0, Math.round(Number(c.customTotal)));
+    }
+    return Math.round(Number(c.qty) * Number(c.price));
+  }
+
   function renderSellView() {
     const cats = Array.from(new Set(shopData.products.map((p) => p.category).filter(Boolean))).sort();
     if ($('shCatChips')) {
@@ -999,19 +1022,19 @@
                 <input type="number" min="0" step="any" value="${qv > 0 ? qv : ''}" placeholder="0" data-pqty="${escapeHtml(p.id)}" />
                 <button type="button" data-pinc="${escapeHtml(p.id)}">+</button>
               </div>
-              <input type="number" min="0" step="any" value="${qv > 0 ? Math.round(qv * Number(p.price)) : ''}" placeholder="Summa (so‘m)" data-pamt="${escapeHtml(p.id)}" class="input" style="padding:6px 8px;font-size:12.5px;text-align:center;" />
+              <input type="number" min="0" step="any" value="${qv > 0 ? getCartItemTotal(ex) : ''}" placeholder="Summa (so‘m)" data-pamt="${escapeHtml(p.id)}" class="input" style="padding:6px 8px;font-size:12.5px;text-align:center;" />
             </div>
           `;
         }).join('')
       : '<div class="muted" style="grid-column:1/-1;text-align:center;padding:24px;">Mahsulot yo‘q. Admin Sozlash bo‘limidan qo‘shadi.</div>';
 
-    const tot = cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
+    const tot = getRawCartTotal();
     $('shCartTotal').textContent = formatMoney(tot);
     $('shOpenReceipt').disabled = cart.length === 0;
     if ($('shFloatCount')) $('shFloatCount').textContent = `${cart.length} ta mahsulot`;
     if ($('shFloatTotal')) $('shFloatTotal').textContent = formatMoney(tot);
     $('shCartList').innerHTML = cart.length
-      ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')
+      ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty} ${escapeHtml(c.unit || '')})</span><strong>${formatMoney(getCartItemTotal(c))}</strong></div>`).join('')
       : '<div class="muted" style="text-align:center;padding:12px;">Savat bo‘sh</div>';
   }
 
@@ -1020,23 +1043,40 @@
     if (!p) return;
     const i = cart.findIndex((c) => c.id === pid);
     if (!(val > 0)) { if (i >= 0) cart.splice(i, 1); }
-    else if (i >= 0) cart[i].qty = Number(val.toFixed(3));
-    else cart.push({ id: p.id, name: p.name, unit: p.unit, price: Number(p.price), qty: Number(val.toFixed(3)) });
+    else if (i >= 0) {
+      cart[i].qty = Number(val.toFixed(3));
+      cart[i].customTotal = null;
+    } else {
+      cart.push({ id: p.id, name: p.name, unit: p.unit, price: Number(p.price), qty: Number(val.toFixed(3)), customTotal: null });
+    }
+  }
+
+  function setCartCustomTotal(pid, amt) {
+    const p = shopData.products.find((x) => x.id === pid);
+    if (!p) return null;
+    let ex = cart.find((c) => c.id === pid);
+    if (!ex) {
+      ex = { id: p.id, name: p.name, unit: p.unit, price: Number(p.price), qty: 1, customTotal: Math.max(0, Math.round(amt)) };
+      cart.push(ex);
+    } else {
+      ex.customTotal = Math.max(0, Math.round(amt));
+    }
+    return ex;
   }
 
   function refreshCartSidebar() {
-    const tot = cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
+    const tot = getRawCartTotal();
     $('shCartTotal').textContent = formatMoney(tot);
     $('shOpenReceipt').disabled = cart.length === 0;
     if ($('shFloatCount')) $('shFloatCount').textContent = `${cart.length} ta mahsulot`;
     if ($('shFloatTotal')) $('shFloatTotal').textContent = formatMoney(tot);
     $('shCartList').innerHTML = cart.length
-      ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')
+      ? cart.map((c) => `<div class="cart-item"><span>${escapeHtml(c.name)} (${c.qty} ${escapeHtml(c.unit || '')})</span><strong>${formatMoney(getCartItemTotal(c))}</strong></div>`).join('')
       : '<div class="muted" style="text-align:center;padding:12px;">Savat bo‘sh</div>';
   }
 
   function getRawCartTotal() {
-    return cart.reduce((s, c) => s + Math.round(c.qty * c.price), 0);
+    return cart.reduce((s, c) => s + getCartItemTotal(c), 0);
   }
 
   function updateRcpCalc() {
@@ -2133,13 +2173,29 @@
         const p = shopData.products.find((x) => x.id === pid);
         if (!p || !(Number(p.price) > 0)) return;
         const amt = Math.max(0, Number(aInp.value) || 0);
-        const qty = amt > 0 ? Number((amt / Number(p.price)).toFixed(3)) : 0;
-        setCartQty(pid, qty);
         const card = aInp.closest('.prod-card');
-        if (card) {
-          card.classList.toggle('in-cart', qty > 0);
-          const qtyBox = card.querySelector('[data-pqty]');
-          if (qtyBox) qtyBox.value = qty > 0 ? qty : '';
+        if (isMeasurableUnit(p.unit)) {
+          // Weight/length/volume units (kg, g, m, sm, litr, kv.m): keep recalculating qty from entered sum
+          const qty = amt > 0 ? Number((amt / Number(p.price)).toFixed(3)) : 0;
+          setCartQty(pid, qty);
+          if (card) {
+            card.classList.toggle('in-cart', qty > 0);
+            const qtyBox = card.querySelector('[data-pqty]');
+            if (qtyBox) qtyBox.value = qty > 0 ? qty : '';
+          }
+        } else {
+          // Piece/discrete units (dona, etc.): keep qty unchanged when editing sum
+          if (aInp.value === '') {
+            const ex = cart.find((c) => c.id === pid);
+            if (ex) ex.customTotal = null;
+          } else {
+            const ex = setCartCustomTotal(pid, amt);
+            if (card && ex) {
+              card.classList.toggle('in-cart', ex.qty > 0);
+              const qtyBox = card.querySelector('[data-pqty]');
+              if (qtyBox) qtyBox.value = ex.qty > 0 ? ex.qty : '';
+            }
+          }
         }
         refreshCartSidebar();
       }
@@ -2161,7 +2217,7 @@
     $('shOpenReceipt').addEventListener('click', () => {
       const tot = getRawCartTotal();
       $('rcpPaper').innerHTML = getReceiptHeaderHtml() + `<hr class="rcp-hr"/>` +
-        cart.map((c) => `<div class="rcp-r"><span>${escapeHtml(c.name)} (${c.qty})</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('') +
+        cart.map((c) => `<div class="rcp-r"><span>${escapeHtml(c.name)} (${c.qty} ${escapeHtml(c.unit || '')})</span><strong>${formatMoney(getCartItemTotal(c))}</strong></div>`).join('') +
         `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(tot)}</span></div>`;
       $('rcpDiscPct').value = '';
       $('rcpFinalIn').value = tot;
@@ -2214,7 +2270,7 @@
         const stockUpdates = [];
         for (let i = 0; i < cartSnapshot.length; i++) {
           const c = cartSnapshot[i];
-          const lineRaw = Math.round(c.qty * c.price);
+          const lineRaw = getCartItemTotal(c);
           let lineTotal;
           if (i === cartSnapshot.length - 1) {
             lineTotal = Math.max(0, remainingFinal);
@@ -2701,7 +2757,7 @@
         const cust = $('rcpCustIn').value.trim() || $('shCustomer').value.trim();
         const w = window.open('', '_blank', 'width=340,height=520');
         if (!w) { toast('Brauzer chop oynasini blokladi', true); return; }
-        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Chek</title><style>body{font-family:monospace;font-size:12px;width:280px;margin:0 auto;padding:8px;}h3{text-align:center;margin:4px 0;}hr{border:none;border-top:1px dashed #333;margin:6px 0;}.r{display:flex;justify-content:space-between;margin:3px 0;}</style></head><body>${getReceiptHeaderHtml()}<div style="text-align:center;">${formatDateTime(new Date().toISOString())}</div>${cust ? `<div style="text-align:center;">Mijoz: ${escapeHtml(cust)}</div>` : ''}<hr/>${cart.map((c) => `<div class="r"><span>${escapeHtml(c.name)} x${c.qty}</span><strong>${formatMoney(c.qty * c.price)}</strong></div>`).join('')}<hr/>${discAmt > 0 ? `<div class="r"><span>Asosiy:</span><span>${formatMoney(rawTotal)}</span></div><div class="r"><span>Chegirma:</span><span>−${formatMoney(discAmt)}</span></div>` : ''}<div class="r" style="font-size:14px;"><strong>JAMI:</strong><strong>${formatMoney(finalTotal)}</strong></div><div class="r"><span>To‘landi:</span><span>${formatMoney(paid)}</span></div>${debt > 0 ? `<div class="r"><strong>Nasiya:</strong><strong>${formatMoney(debt)}</strong></div>` : ''}<hr/><div style="text-align:center;">Xaridingiz uchun rahmat!</div><script>window.print();setTimeout(()=>window.close(),300);</script></body></html>`);
+        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Chek</title><style>body{font-family:monospace;font-size:12px;width:280px;margin:0 auto;padding:8px;}h3{text-align:center;margin:4px 0;}hr{border:none;border-top:1px dashed #333;margin:6px 0;}.r{display:flex;justify-content:space-between;margin:3px 0;}</style></head><body>${getReceiptHeaderHtml()}<div style="text-align:center;">${formatDateTime(new Date().toISOString())}</div>${cust ? `<div style="text-align:center;">Mijoz: ${escapeHtml(cust)}</div>` : ''}<hr/>${cart.map((c) => `<div class="r"><span>${escapeHtml(c.name)} x${c.qty}</span><strong>${formatMoney(getCartItemTotal(c))}</strong></div>`).join('')}<hr/>${discAmt > 0 ? `<div class="r"><span>Asosiy:</span><span>${formatMoney(rawTotal)}</span></div><div class="r"><span>Chegirma:</span><span>−${formatMoney(discAmt)}</span></div>` : ''}<div class="r" style="font-size:14px;"><strong>JAMI:</strong><strong>${formatMoney(finalTotal)}</strong></div><div class="r"><span>To‘landi:</span><span>${formatMoney(paid)}</span></div>${debt > 0 ? `<div class="r"><strong>Nasiya:</strong><strong>${formatMoney(debt)}</strong></div>` : ''}<hr/><div style="text-align:center;">Xaridingiz uchun rahmat!</div><script>window.print();setTimeout(()=>window.close(),300);</script></body></html>`);
         w.document.close();
       });
     }
