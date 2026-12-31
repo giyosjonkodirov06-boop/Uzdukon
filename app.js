@@ -743,6 +743,93 @@
             </tr>`;
           }).join('')
         : '<tr><td colspan="6" class="muted" style="text-align:center;padding:20px;">Hali sotuv yo‘q</td></tr>';
+
+      // 1) Last 7 days vibrant sales chart (Kirim vs Chiqim)
+      if ($('dWeekChart')) {
+        const days = [];
+        for (let i = -6; i <= 0; i++) {
+          const iso = addDaysISO(i);
+          const inc = shopData.income
+            .filter((x) => x.date === iso && x.method !== 'debt_paid' && x.method !== 'returned')
+            .reduce((s, x) => s + Number(x.total || 0), 0);
+          const exp = shopData.expenses
+            .filter((x) => x.date === iso)
+            .reduce((s, x) => s + Number(x.total || 0), 0);
+          days.push({ iso, label: `${iso.slice(8, 10)}.${iso.slice(5, 7)}`, inc, exp, isToday: i === 0 });
+        }
+        const maxVal = Math.max(1, ...days.map((d) => Math.max(d.inc, d.exp)));
+        const shortMoney = (n) => {
+          if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+          if (n >= 1000) return `${Math.round(n / 1000)}k`;
+          return n > 0 ? String(Math.round(n)) : '';
+        };
+        $('dWeekChart').innerHTML = days.map((d) => {
+          const incH = d.inc > 0 ? Math.max(8, Math.round((d.inc / maxVal) * 100)) : 4;
+          const expH = d.exp > 0 ? Math.max(8, Math.round((d.exp / maxVal) * 100)) : 4;
+          return `<div class="bar-col ${d.isToday ? 'today' : ''}" title="${d.label}: Kirim ${formatMoney(d.inc)}, Chiqim ${formatMoney(d.exp)}">
+            <div class="bar-val">${shortMoney(d.inc)}</div>
+            <div class="bar-pair">
+              <div class="bar-fill inc" style="height:${incH}%;"></div>
+              <div class="bar-fill exp" style="height:${expH}%;"></div>
+            </div>
+            <div class="bar-day">${d.label}</div>
+          </div>`;
+        }).join('');
+      }
+
+      // 2) Top 5 selling products in current dash range
+      if ($('dTopPeriodLbl')) $('dTopPeriodLbl').textContent = rangeTitle;
+      if ($('dTopList')) {
+        const pMap = new Map();
+        shopData.income
+          .filter((x) => inDashRange(x.date) && x.method !== 'debt_paid' && x.method !== 'returned')
+          .forEach((x) => {
+            const key = x.product_id || x.product_name || 'Noma’lum';
+            if (!pMap.has(key)) pMap.set(key, { name: x.product_name || 'Noma’lum', unit: x.unit || 'dona', qty: 0, total: 0 });
+            const r = pMap.get(key);
+            r.qty = Number((r.qty + (Number(x.qty) || 0)).toFixed(3));
+            r.total += Number(x.total || 0);
+          });
+        const topRows = Array.from(pMap.values()).sort((a, b) => b.total - a.total).slice(0, 5);
+        const maxTop = Math.max(1, ...topRows.map((r) => r.total));
+        const topGrads = [
+          'linear-gradient(90deg, #fbbf24, #f97316)',
+          'linear-gradient(90deg, #38bdf8, #6366f1)',
+          'linear-gradient(90deg, #34d399, #06b6d4)',
+          'linear-gradient(90deg, #c084fc, #ec4899)',
+          'linear-gradient(90deg, #fb7185, #f59e0b)',
+        ];
+        $('dTopList').innerHTML = topRows.length
+          ? topRows.map((r, i) => `
+            <div class="top-row">
+              <div class="top-head">
+                <span>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '🔹'} ${escapeHtml(r.name)} <span class="muted">(${r.qty} ${escapeHtml(r.unit)})</span></span>
+                <strong>${formatMoney(r.total)}</strong>
+              </div>
+              <div class="top-track"><div class="top-fill" style="width:${Math.max(10, Math.round((r.total / maxTop) * 100))}%;background:${topGrads[i % topGrads.length]};"></div></div>
+            </div>`).join('')
+          : '<div class="muted" style="text-align:center;padding:16px;">Bu davrda sotuvlar yo‘q</div>';
+      }
+
+      // 3) Low stock alert products
+      if ($('dLowList')) {
+        const lowLimit = Number(session?.shop?.low_stock_limit ?? 5);
+        const lowItems = shopData.products
+          .filter((p) => Number(p.stock || 0) <= lowLimit)
+          .sort((a, b) => Number(a.stock || 0) - Number(b.stock || 0))
+          .slice(0, 6);
+        if ($('dLowBadge')) {
+          $('dLowBadge').textContent = lowItems.length;
+          $('dLowBadge').hidden = lowItems.length === 0;
+        }
+        $('dLowList').innerHTML = lowItems.length
+          ? lowItems.map((p) => `
+            <div class="low-row">
+              <span>${escapeHtml(p.emoji || '📦')} <strong>${escapeHtml(p.name)}</strong></span>
+              <span class="low-qty">${Number(p.stock || 0)} ${escapeHtml(p.unit || 'dona')}</span>
+            </div>`).join('')
+          : '<div style="text-align:center;padding:16px;color:#34d399;font-weight:800;">✅ Hamma tovar yetarli!</div>';
+      }
     } else if (activeView === 'sell') {
       renderSellView();
     } else if (activeView === 'buy') {
