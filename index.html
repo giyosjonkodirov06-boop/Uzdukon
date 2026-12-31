@@ -8,14 +8,14 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="UzDokon" />
-  <link rel="manifest" href="./manifest.json?v=20261231_3" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png?v=20261231_3" />
+  <link rel="manifest" href="./manifest.json?v=20261231_4" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png?v=20261231_4" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>UzDokon SaaS — Ko‘p Magazinli Boshqaruv Tizimi</title>
-  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261231_3" />
-  <link rel="stylesheet" href="./styles.css?v=20261231_3" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261231_4" />
+  <link rel="stylesheet" href="./styles.css?v=20261231_4" />
 </head>
 <body>
   <div class="bg-fx" aria-hidden="true"></div>
@@ -246,11 +246,6 @@
           </div>
           <div class="dash-grid">
             <div class="dash-main">
-              <article class="card">
-                <div class="card-head"><h2>Oxirgi sotuvlar (1 mijoz = 1 bo‘lak)</h2></div>
-                <div class="table-wrap"><table class="tbl"><thead><tr><th>Vaqt</th><th>Mijoz</th><th style="text-align:center;">Chek</th><th>Jami</th><th>Naqd</th><th>Nasiya</th></tr></thead><tbody id="dRecentBody"></tbody></table></div>
-              </article>
-
               <article class="card dash-chart-card">
                 <div class="card-head" style="margin-bottom:10px;">
                   <h2>📊 Oxirgi 7 kunlik savdo</h2>
@@ -260,6 +255,11 @@
                   </div>
                 </div>
                 <div class="bar-chart" id="dWeekChart"></div>
+              </article>
+
+              <article class="card">
+                <div class="card-head"><h2>Oxirgi sotuvlar (1 mijoz = 1 bo‘lak)</h2></div>
+                <div class="table-wrap"><table class="tbl"><thead><tr><th>Vaqt</th><th>Mijoz</th><th style="text-align:center;">Chek</th><th>Jami</th><th>Naqd</th><th>Nasiya</th></tr></thead><tbody id="dRecentBody"></tbody></table></div>
               </article>
 
               <div class="dash-widgets-2">
@@ -894,13 +894,13 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="./config.js?v=20261231_3"></script>
-  <script src="./api.js?v=20261231_3"></script>
-  <script src="./app.js?v=20261231_3"></script>
+  <script src="./config.js?v=20261231_4"></script>
+  <script src="./api.js?v=20261231_4"></script>
+  <script src="./app.js?v=20261231_4"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261231_3').catch(function () {});
+        navigator.serviceWorker.register('./sw.js?v=20261231_4').catch(function () {});
       });
     }
   </script>
