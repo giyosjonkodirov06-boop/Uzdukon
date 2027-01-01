@@ -304,6 +304,8 @@
     }).join('');
   }
 
+  let ordAnimIndex = -1;
+
   function renderOrderDraftItems() {
     const box = $('ordItemsList');
     if (!box) return;
@@ -346,14 +348,18 @@
             <label class="field"><span>Usta haqi (1 kv.m)</span><input type="number" class="input" data-oi="${i}" data-ok="laborSqm" min="0" step="any" placeholder="so‘m" value="${Number(it.laborSqm) > 0 ? Math.round(Number(it.laborSqm)) : ''}" /></label>
           </div>`
         : `<label class="field"><span>Usta haqi (${it.type === 'kg' ? '1 kg' : (it.type === 'length' ? '1 m' : '1 dona')})</span><input type="number" class="input" data-oi="${i}" data-ok="laborUnit" min="0" step="any" placeholder="so‘m" value="${Number(it.laborUnit) > 0 ? Math.round(Number(it.laborUnit)) : ''}" /></label>`;
+      const isNewCard = i === ordAnimIndex;
       return `
-        <div class="ord-item-card">
+        <div class="ord-item-card ${isNewCard ? 'is-entering is-pulse' : ''}">
           <div class="ord-item-top">
-            <div class="ord-type-tabs">
-              <button type="button" class="ord-type-btn ${it.type === 'unit' ? 'active' : ''}" data-oi-type="${i}" data-type="unit">Dona</button>
-              <button type="button" class="ord-type-btn ${it.type === 'length' ? 'active' : ''}" data-oi-type="${i}" data-type="length">O‘lcham (m/sm)</button>
-              <button type="button" class="ord-type-btn ${it.type === 'area' ? 'active' : ''}" data-oi-type="${i}" data-type="area">Yuza (m²)</button>
-              <button type="button" class="ord-type-btn ${it.type === 'kg' ? 'active' : ''}" data-oi-type="${i}" data-type="kg">Kg</button>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="ord-item-num ${isNewCard ? 'is-bump' : ''}">#${i + 1}</span>
+              <div class="ord-type-tabs">
+                <button type="button" class="ord-type-btn ${it.type === 'unit' ? 'active' : ''}" data-oi-type="${i}" data-type="unit">Dona</button>
+                <button type="button" class="ord-type-btn ${it.type === 'length' ? 'active' : ''}" data-oi-type="${i}" data-type="length">O‘lcham (m/sm)</button>
+                <button type="button" class="ord-type-btn ${it.type === 'area' ? 'active' : ''}" data-oi-type="${i}" data-type="area">Yuza (m²)</button>
+                <button type="button" class="ord-type-btn ${it.type === 'kg' ? 'active' : ''}" data-oi-type="${i}" data-type="kg">Kg</button>
+              </div>
             </div>
             ${ordDraftItems.length > 1 ? `<button type="button" class="btn btn-danger btn-sm" data-oi-del="${i}" style="padding:4px 9px;">×</button>` : ''}
           </div>
@@ -372,6 +378,7 @@
           </div>
         </div>`;
     }).join('');
+    ordAnimIndex = -1;
     updateOrderDraftTotals('calc');
   }
 
@@ -3133,7 +3140,14 @@
       $('ordAddItemBtn').addEventListener('click', () => {
         const lastType = ordDraftItems.length ? ordDraftItems[ordDraftItems.length - 1].type : 'area';
         ordDraftItems.push(makeOrderItem(lastType));
+        ordAnimIndex = ordDraftItems.length - 1;
         renderOrderDraftItems();
+        const body = document.querySelector('#orderModal .ord-modal-body');
+        if (body) {
+          requestAnimationFrame(() => {
+            body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' });
+          });
+        }
       });
     }
     if ($('ordItemsList')) {
