@@ -2920,22 +2920,25 @@
           const summary = allLines.map((l) => `${l.name} (${l.desc})`).join(', ');
           const discNote = discAmt > 0 ? `Buyurtma · Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : 'Buyurtma';
 
-          let remainingFinal = finalTotal;
           const incomeRows = [];
           for (let i = 0; i < allLines.length; i++) {
             const l = allLines[i];
-            let lineTotal;
-            if (i === allLines.length - 1) lineTotal = Math.max(0, remainingFinal);
-            else {
-              lineTotal = rawTotal > 0 ? Math.round((l.raw / rawTotal) * finalTotal) : 0;
-              remainingFinal -= lineTotal;
-            }
             incomeRows.push({
               id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: null,
-              product_name: l.name, unit: l.unit, qty: l.qty, price: l.price, total: lineTotal,
+              product_name: l.name, unit: l.unit, qty: l.qty, price: l.price, total: Math.round(l.raw),
               paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
               method: debt > 0 && paid === 0 ? 'debt' : 'cash',
               date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
+              seller_id: session.user.id, seller_name: session.user.name,
+            });
+          }
+          if (discAmt > 0) {
+            incomeRows.push({
+              id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: null,
+              product_name: `Chegirma (${discPct}%)`, unit: 'chegirma', qty: 1, price: -Math.round(discAmt), total: -Math.round(discAmt),
+              paid_amount: 0, debt_amount: 0,
+              method: debt > 0 && paid === 0 ? 'debt' : 'cash',
+              date: dateStr, sold_at: nowISO, customer, phone, note: '',
               seller_id: session.user.id, seller_name: session.user.name,
             });
           }
@@ -2993,21 +2996,12 @@
         const summary = cartSnapshot.map((c) => `${c.name} (${c.qty})`).join(', ') + (cartDelivAmt > 0 ? `, Yetkazib berish (${formatMoney(cartDelivAmt)})` : '');
         const discNote = discAmt > 0 ? `Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : '';
 
-        // Build income rows, stock updates, and optional debt row
-        let remainingFinal = finalTotal;
+        // Build income rows, stock updates, and optional debt row (keep exact item/delivery prices; discount only off grand total)
         const incomeRows = [];
         const stockUpdates = [];
-        const totalLines = cartSnapshot.length + (cartDelivAmt > 0 ? 1 : 0);
         for (let i = 0; i < cartSnapshot.length; i++) {
           const c = cartSnapshot[i];
-          const lineRaw = getCartItemTotal(c);
-          let lineTotal;
-          if (i === totalLines - 1) {
-            lineTotal = Math.max(0, remainingFinal);
-          } else {
-            lineTotal = rawTotal > 0 ? Math.round((lineRaw / rawTotal) * finalTotal) : 0;
-            remainingFinal -= lineTotal;
-          }
+          const lineRaw = Math.round(getCartItemTotal(c));
           const prod = shopData.products.find((p) => p.id === c.id);
           if (prod) {
             prod.stock = Math.max(0, Number((Number(prod.stock) - c.qty).toFixed(3)));
@@ -3015,7 +3009,7 @@
           }
           incomeRows.push({
             id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: c.id,
-            product_name: c.name, unit: c.unit, qty: c.qty, price: c.price, total: lineTotal,
+            product_name: c.name, unit: c.unit, qty: c.qty, price: c.price, total: lineRaw,
             paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
             method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
             date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
@@ -3025,10 +3019,20 @@
         if (cartDelivAmt > 0) {
           incomeRows.push({
             id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: null,
-            product_name: 'Yetkazib berish', unit: 'xizmat', qty: 1, price: cartDelivAmt, total: Math.max(0, remainingFinal),
+            product_name: 'Yetkazib berish', unit: 'xizmat', qty: 1, price: Math.round(cartDelivAmt), total: Math.round(cartDelivAmt),
             paid_amount: cartSnapshot.length === 0 ? paid : 0, debt_amount: cartSnapshot.length === 0 ? debt : 0,
             method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
             date: dateStr, sold_at: nowISO, customer, phone, note: cartSnapshot.length === 0 ? discNote : '',
+            seller_id: session.user.id, seller_name: session.user.name,
+          });
+        }
+        if (discAmt > 0) {
+          incomeRows.push({
+            id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: null,
+            product_name: `Chegirma (${discPct}%)`, unit: 'chegirma', qty: 1, price: -Math.round(discAmt), total: -Math.round(discAmt),
+            paid_amount: 0, debt_amount: 0,
+            method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
+            date: dateStr, sold_at: nowISO, customer, phone, note: '',
             seller_id: session.user.id, seller_name: session.user.name,
           });
         }
