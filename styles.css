@@ -1322,12 +1322,12 @@ button, input, select { font-family: inherit; color: inherit; }
 @keyframes ordCardFromBack {
   0% {
     opacity: 0;
-    transform: translateY(-22px) scale(0.86);
+    transform: translateY(28px) scale(0.9);
     filter: blur(2px);
   }
   65% {
     opacity: 1;
-    transform: translateY(3px) scale(1.015);
+    transform: translateY(-2px) scale(1.01);
     filter: blur(0);
   }
   100% {

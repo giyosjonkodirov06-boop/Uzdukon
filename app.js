@@ -3143,12 +3143,13 @@
         ordDraftItems.push(makeOrderItem(lastType));
         ordAnimIndex = ordDraftItems.length - 1;
         renderOrderDraftItems();
-        const body = document.querySelector('#orderModal .ord-modal-body');
-        if (body) {
-          requestAnimationFrame(() => {
-            body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' });
-          });
-        }
+        requestAnimationFrame(() => {
+          const cards = document.querySelectorAll('#ordItemsList .ord-item-card');
+          const lastCard = cards[cards.length - 1];
+          if (lastCard && lastCard.scrollIntoView) {
+            lastCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        });
       });
     }
     if ($('ordItemsList')) {
