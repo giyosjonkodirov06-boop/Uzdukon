@@ -41,7 +41,18 @@
   let ordSyncLock = false;
   let ordLaborMode = 'unit'; // 'unit' | 'sqm'
   let editingOrderStatus = 'new';
+  let editingOrderNo = 0;
   let pendingOrderCheckout = null;
+
+  function getNextOrderNo() {
+    const list = Array.isArray(shopData.orders) ? shopData.orders : [];
+    let maxNo = 0;
+    list.forEach((o) => {
+      const n = Number(o && o.order_no) || 0;
+      if (n > maxNo) maxNo = n;
+    });
+    return Math.max(maxNo, list.length) + 1;
+  }
 
   function calcItemLabor(it, c) {
     if (!it || !it.laborOn) return 0;
@@ -248,6 +259,7 @@
           <div class="ord-card-head">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                ${o.order_no ? `<span class="badge" style="background:rgba(56,189,248,0.2);color:#7dd3fc;font-weight:900;">#${escapeHtml(o.order_no)}</span>` : ''}
                 <strong style="font-size:15.5px;">${escapeHtml(o.customer || 'Mijoz')}</strong>
                 <span class="ord-status ${escapeHtml(st)}">${ORD_STATUS_LABEL[st] || ORD_STATUS_LABEL.new}</span>
               </div>
@@ -418,23 +430,45 @@
     }
   }
 
+  function resetOrderFormToBlank() {
+    $('ordId').value = '';
+    editingOrderStatus = 'new';
+    editingOrderNo = getNextOrderNo();
+    $('ordModalTitle').textContent = `📋 Buyurtma yaratish — #${editingOrderNo}`;
+    $('ordCustomer').value = '';
+    $('ordPhone').value = '';
+    $('ordNote').value = '';
+    $('ordDiscount').value = 0;
+    if ($('ordDelivChk')) $('ordDelivChk').checked = false;
+    if ($('ordDelivBox')) $('ordDelivBox').hidden = true;
+    if ($('ordDelivAmt')) $('ordDelivAmt').value = '';
+    ordDraftItems = [makeOrderItem('area')];
+    renderOrderDraftItems();
+  }
+
   function openOrderModal(existingOrder = null) {
     if (!$('orderModal')) return;
-    $('ordId').value = existingOrder ? existingOrder.id : '';
-    $('ordModalTitle').textContent = existingOrder ? '✏️ Buyurtmani tahrirlash' : '📋 Buyurtma yaratish';
-    $('ordCustomer').value = existingOrder ? (existingOrder.customer || '') : '';
-    $('ordPhone').value = existingOrder ? (existingOrder.phone || '') : '';
-    editingOrderStatus = existingOrder ? (existingOrder.status || 'new') : 'new';
-    $('ordNote').value = existingOrder ? (existingOrder.note || '') : '';
-    $('ordDiscount').value = existingOrder ? Math.round(Number(existingOrder.discount) || 0) : 0;
+    if (!existingOrder) {
+      resetOrderFormToBlank();
+      $('orderModal').hidden = false;
+      return;
+    }
+    $('ordId').value = existingOrder.id;
+    editingOrderNo = Number(existingOrder.order_no) || getNextOrderNo();
+    $('ordModalTitle').textContent = `✏️ Buyurtma #${editingOrderNo} tahrirlash`;
+    $('ordCustomer').value = existingOrder.customer || '';
+    $('ordPhone').value = existingOrder.phone || '';
+    editingOrderStatus = existingOrder.status || 'new';
+    $('ordNote').value = existingOrder.note || '';
+    $('ordDiscount').value = Math.round(Number(existingOrder.discount) || 0);
 
     // Yetkazib berish checkbox
-    const delivOn = Boolean(existingOrder && existingOrder.delivery_enabled);
+    const delivOn = Boolean(existingOrder.delivery_enabled);
     if ($('ordDelivChk')) $('ordDelivChk').checked = delivOn;
     if ($('ordDelivBox')) $('ordDelivBox').hidden = !delivOn;
     if ($('ordDelivAmt')) $('ordDelivAmt').value = delivOn && Number(existingOrder.delivery_amount) > 0 ? Math.round(Number(existingOrder.delivery_amount)) : '';
 
-    ordDraftItems = (existingOrder && Array.isArray(existingOrder.items) && existingOrder.items.length)
+    ordDraftItems = (Array.isArray(existingOrder.items) && existingOrder.items.length)
       ? JSON.parse(JSON.stringify(existingOrder.items)).map((it) => ({ laborOn: false, laborMode: 'unit', laborUnit: 0, laborSqm: 0, ...it }))
       : [makeOrderItem('area')];
     renderOrderDraftItems();
@@ -3228,8 +3262,10 @@
         const sub = itemsSub + delivAmt + laborTotal;
         const disc = Math.max(0, Math.min(sub, Number($('ordDiscount').value) || 0));
         const finalTot = Math.max(0, sub - disc);
+        const orderNo = existingId ? (Number(editingOrderNo) || getNextOrderNo()) : getNextOrderNo();
         const orderObj = {
           id: existingId || uid('ord'),
+          order_no: orderNo,
           shop_id: session.shop.id,
           date: todayISO(),
           customer: $('ordCustomer').value.trim(),
@@ -3264,10 +3300,11 @@
             await sbFetch('saas_orders', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(orderObj) });
           }
         } catch {}
-        $('orderModal').hidden = true;
         updateOrderBadge();
         renderOrdersView();
-        toast(existingId ? 'Buyurtma yangilandi!' : 'Buyurtma saqlandi! ✅');
+        resetOrderFormToBlank();
+        $('orderModal').hidden = true;
+        toast(existingId ? `Buyurtma #${orderNo} yangilandi!` : `Buyurtma #${orderNo} saqlandi! ✅`);
       });
     }
     if ($('shOrdersList')) {
