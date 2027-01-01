@@ -285,6 +285,7 @@
                 <button type="button" class="ord-3d-btn done ${st === 'done' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="done" ${isLocked ? 'disabled' : ''}>✅ Yetkazib berildi</button>
                 <button type="button" class="ord-3d-btn cancelled ${st === 'cancelled' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="cancelled" ${isLocked ? 'disabled' : ''}>❌ Bekor qilish</button>
               </div>
+              ${isLocked ? `<button type="button" class="ord-3d-btn cancelled ord-3d-revert-btn" data-ord-revert="${escapeHtml(o.id)}">↩️ Bekor qilish</button>` : ''}
             </div>
           </div>
         </article>`;
