@@ -39,7 +39,15 @@
   let orderSearch = '';
   let ordDraftItems = [];
   let ordSyncLock = false;
+  let ordLaborMode = 'unit'; // 'unit' | 'sqm'
+  let editingOrderStatus = 'new';
   let pendingOrderCheckout = null;
+
+  function getOrderDeliveryAndLabor(order) {
+    const deliv = (order && order.delivery_enabled) ? Math.max(0, Number(order.delivery_amount) || 0) : 0;
+    const labor = (order && order.labor_enabled) ? Math.max(0, Number(order.labor_total) || 0) : 0;
+    return { deliv, labor };
+  }
 
   function openOrderCheckoutModal(order) {
     if (!order) return;
@@ -49,6 +57,10 @@
     const preDisc = Math.max(0, rawSub - preFinal);
     const prePct = rawSub > 0 ? Math.round((preDisc / rawSub) * 10000) / 100 : 0;
     const items = Array.isArray(order.items) ? order.items : [];
+    const { deliv, labor } = getOrderDeliveryAndLabor(order);
+    const extraLines = [];
+    if (labor > 0) extraLines.push(`<div class="rcp-r"><span>👷 Usta haqi</span><strong>${formatMoney(labor)}</strong></div>`);
+    if (deliv > 0) extraLines.push(`<div class="rcp-r"><span>🚚 Yetkazib berish</span><strong>${formatMoney(deliv)}</strong></div>`);
     $('rcpPaper').innerHTML =
       getReceiptHeaderHtml() +
       `<div style="text-align:center;font-size:11.5px;color:#b45309;font-weight:800;margin-top:2px;">🏆 BUYURTMA HISOBI</div>` +
@@ -58,6 +70,7 @@
         const c = calcOrderItem(it);
         return `<div class="rcp-r"><span>${escapeHtml(it.name || 'Mahsulot')} (${escapeHtml(c.desc)})</span><strong>${formatMoney(c.total)}</strong></div>`;
       }).join('') +
+      extraLines.join('') +
       `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(rawSub)}</span></div>`;
     $('rcpDiscPct').value = prePct > 0 ? prePct : '';
     $('rcpFinalIn').value = preFinal;
@@ -231,6 +244,8 @@
                 <strong>${formatMoney(c.total)}</strong>
               </div>`;
             }).join('')}
+            ${o.labor_enabled && Number(o.labor_total) > 0 ? `<div class="ord-line"><span>👷 <strong>Usta haqi</strong></span><strong>${formatMoney(o.labor_total)}</strong></div>` : ''}
+            ${o.delivery_enabled && Number(o.delivery_amount) > 0 ? `<div class="ord-line"><span>🚚 <strong>Yetkazib berish</strong></span><strong>${formatMoney(o.delivery_amount)}</strong></div>` : ''}
           </div>
           <div class="ord-card-foot" style="flex-direction:column;align-items:stretch;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -312,19 +327,52 @@
     if (ordSyncLock) return;
     ordSyncLock = true;
     try {
-      let sub = 0;
+      let itemsSub = 0;
       let area = 0;
       let kgTot = 0;
+      let qtyTot = 0;
       ordDraftItems.forEach((it, i) => {
         const c = calcOrderItem(it);
-        sub += c.total;
+        itemsSub += c.total;
         area += c.area;
         kgTot += c.kg;
+        if (it.type !== 'kg') qtyTot += Math.max(0, Number(it.qty) || 0);
         const dEl = $(`ordItemDesc_${i}`);
         const tEl = $(`ordItemTot_${i}`);
         if (dEl) dEl.textContent = c.desc;
         if (tEl) tEl.textContent = formatMoney(c.total);
       });
+
+      // Yetkazib berish
+      const delivOn = Boolean($('ordDelivChk')?.checked);
+      const delivAmt = delivOn ? Math.max(0, Number($('ordDelivAmt')?.value) || 0) : 0;
+
+      // Usta haqi (bidirectional sync: 1 donaga <-> 1 kv.m ga)
+      const laborOn = Boolean($('ordLaborChk')?.checked);
+      let laborTotal = 0;
+      if (laborOn && $('ordLaborUnitAmt') && $('ordLaborSqmAmt')) {
+        if (source === 'labor_unit') ordLaborMode = 'unit';
+        else if (source === 'labor_sqm') ordLaborMode = 'sqm';
+
+        const uIn = $('ordLaborUnitAmt');
+        const sIn = $('ordLaborSqmAmt');
+        if (ordLaborMode === 'sqm') {
+          const sqmRate = Math.max(0, Number(sIn.value) || 0);
+          laborTotal = area > 0 ? Math.round(sqmRate * area) : 0;
+          const unitRate = qtyTot > 0 ? Math.round(laborTotal / qtyTot) : 0;
+          if (source !== 'labor_unit') uIn.value = unitRate > 0 ? unitRate : '';
+        } else {
+          const unitRate = Math.max(0, Number(uIn.value) || 0);
+          laborTotal = qtyTot > 0 ? Math.round(unitRate * qtyTot) : Math.round(unitRate);
+          const sqmRate = area > 0 ? Math.round(laborTotal / area) : 0;
+          if (source !== 'labor_sqm') sIn.value = sqmRate > 0 ? sqmRate : '';
+        }
+        if ($('ordLaborTotalText')) $('ordLaborTotalText').textContent = formatMoney(laborTotal);
+      } else if ($('ordLaborTotalText')) {
+        $('ordLaborTotalText').textContent = '0 so‘m';
+      }
+
+      const sub = itemsSub + delivAmt + laborTotal;
       if ($('ordTotalArea')) {
         const parts = [];
         if (area > 0 || kgTot === 0) parts.push(`${area.toFixed(2)} m²`);
@@ -354,9 +402,24 @@
     $('ordModalTitle').textContent = existingOrder ? '✏️ Buyurtmani tahrirlash' : '📋 Buyurtma yaratish';
     $('ordCustomer').value = existingOrder ? (existingOrder.customer || '') : '';
     $('ordPhone').value = existingOrder ? (existingOrder.phone || '') : '';
-    $('ordStatus').value = existingOrder ? (existingOrder.status || 'new') : 'new';
+    editingOrderStatus = existingOrder ? (existingOrder.status || 'new') : 'new';
     $('ordNote').value = existingOrder ? (existingOrder.note || '') : '';
     $('ordDiscount').value = existingOrder ? Math.round(Number(existingOrder.discount) || 0) : 0;
+
+    // Yetkazib berish checkbox
+    const delivOn = Boolean(existingOrder && existingOrder.delivery_enabled);
+    if ($('ordDelivChk')) $('ordDelivChk').checked = delivOn;
+    if ($('ordDelivBox')) $('ordDelivBox').hidden = !delivOn;
+    if ($('ordDelivAmt')) $('ordDelivAmt').value = delivOn && Number(existingOrder.delivery_amount) > 0 ? Math.round(Number(existingOrder.delivery_amount)) : '';
+
+    // Usta haqi checkbox
+    const laborOn = Boolean(existingOrder && existingOrder.labor_enabled);
+    ordLaborMode = (existingOrder && existingOrder.labor_mode === 'sqm') ? 'sqm' : 'unit';
+    if ($('ordLaborChk')) $('ordLaborChk').checked = laborOn;
+    if ($('ordLaborBox')) $('ordLaborBox').hidden = !laborOn;
+    if ($('ordLaborUnitAmt')) $('ordLaborUnitAmt').value = laborOn && Number(existingOrder.labor_unit) > 0 ? Math.round(Number(existingOrder.labor_unit)) : '';
+    if ($('ordLaborSqmAmt')) $('ordLaborSqmAmt').value = laborOn && Number(existingOrder.labor_sqm) > 0 ? Math.round(Number(existingOrder.labor_sqm)) : '';
+
     ordDraftItems = (existingOrder && Array.isArray(existingOrder.items) && existingOrder.items.length)
       ? JSON.parse(JSON.stringify(existingOrder.items))
       : [makeOrderItem('area')];
@@ -2749,25 +2812,31 @@
           const nowISO = new Date().toISOString();
           const dateStr = todayISO();
           const items = Array.isArray(ordSnap.items) ? ordSnap.items : [];
-          const summary = items.map((it) => `${it.name || 'Mahsulot'} (${calcOrderItem(it).desc})`).join(', ');
+          const { deliv, labor } = getOrderDeliveryAndLabor(ordSnap);
+          const allLines = items.map((it) => {
+            const c = calcOrderItem(it);
+            const unitStr = it.type === 'kg' ? 'kg' : (it.type === 'length' ? (it.unit || 'm') : (it.type === 'area' ? 'm²' : 'dona'));
+            const qtyVal = it.type === 'kg' ? (Number(it.kg) || 0) : (it.type === 'area' ? Number(c.area.toFixed(2)) : (it.type === 'length' ? Number(c.lengthM.toFixed(2)) : (Number(it.qty) || 0)));
+            return { name: it.name || 'Buyurtma mahsuloti', unit: unitStr, qty: qtyVal, price: Number(it.price) || 0, raw: c.total, desc: c.desc };
+          });
+          if (labor > 0) allLines.push({ name: 'Usta haqi', unit: 'xizmat', qty: 1, price: labor, raw: labor, desc: 'Usta haqi' });
+          if (deliv > 0) allLines.push({ name: 'Yetkazib berish', unit: 'xizmat', qty: 1, price: deliv, raw: deliv, desc: 'Yetkazib berish' });
+          const summary = allLines.map((l) => `${l.name} (${l.desc})`).join(', ');
           const discNote = discAmt > 0 ? `Buyurtma · Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : 'Buyurtma';
 
           let remainingFinal = finalTotal;
           const incomeRows = [];
-          for (let i = 0; i < items.length; i++) {
-            const it = items[i];
-            const c = calcOrderItem(it);
+          for (let i = 0; i < allLines.length; i++) {
+            const l = allLines[i];
             let lineTotal;
-            if (i === items.length - 1) lineTotal = Math.max(0, remainingFinal);
+            if (i === allLines.length - 1) lineTotal = Math.max(0, remainingFinal);
             else {
-              lineTotal = rawTotal > 0 ? Math.round((c.total / rawTotal) * finalTotal) : 0;
+              lineTotal = rawTotal > 0 ? Math.round((l.raw / rawTotal) * finalTotal) : 0;
               remainingFinal -= lineTotal;
             }
-            const unitStr = it.type === 'kg' ? 'kg' : (it.type === 'length' ? (it.unit || 'm') : (it.type === 'area' ? 'm²' : 'dona'));
-            const qtyVal = it.type === 'kg' ? (Number(it.kg) || 0) : (it.type === 'area' ? Number(c.area.toFixed(2)) : (it.type === 'length' ? Number(c.lengthM.toFixed(2)) : (Number(it.qty) || 0)));
             incomeRows.push({
               id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: null,
-              product_name: it.name || 'Buyurtma mahsuloti', unit: unitStr, qty: qtyVal, price: Number(it.price) || 0, total: lineTotal,
+              product_name: l.name, unit: l.unit, qty: l.qty, price: l.price, total: lineTotal,
               paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
               method: debt > 0 && paid === 0 ? 'debt' : 'cash',
               date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
@@ -3070,6 +3139,35 @@
       $('ordItemsList').addEventListener('input', handleOrdItemInput);
       $('ordItemsList').addEventListener('change', handleOrdItemInput);
     }
+    if ($('ordDelivChk')) {
+      $('ordDelivChk').addEventListener('change', (e) => {
+        if ($('ordDelivBox')) $('ordDelivBox').hidden = !e.target.checked;
+        if (!e.target.checked && $('ordDelivAmt')) $('ordDelivAmt').value = '';
+        updateOrderDraftTotals('calc');
+      });
+    }
+    if ($('ordDelivAmt')) {
+      $('ordDelivAmt').addEventListener('input', () => updateOrderDraftTotals('calc'));
+      $('ordDelivAmt').addEventListener('focusin', (e) => { try { e.target.select(); } catch {} });
+    }
+    if ($('ordLaborChk')) {
+      $('ordLaborChk').addEventListener('change', (e) => {
+        if ($('ordLaborBox')) $('ordLaborBox').hidden = !e.target.checked;
+        if (!e.target.checked) {
+          if ($('ordLaborUnitAmt')) $('ordLaborUnitAmt').value = '';
+          if ($('ordLaborSqmAmt')) $('ordLaborSqmAmt').value = '';
+        }
+        updateOrderDraftTotals('calc');
+      });
+    }
+    if ($('ordLaborUnitAmt')) {
+      $('ordLaborUnitAmt').addEventListener('input', () => updateOrderDraftTotals('labor_unit'));
+      $('ordLaborUnitAmt').addEventListener('focusin', (e) => { try { e.target.select(); } catch {} });
+    }
+    if ($('ordLaborSqmAmt')) {
+      $('ordLaborSqmAmt').addEventListener('input', () => updateOrderDraftTotals('labor_sqm'));
+      $('ordLaborSqmAmt').addEventListener('focusin', (e) => { try { e.target.select(); } catch {} });
+    }
     if ($('ordDiscount')) {
       $('ordDiscount').addEventListener('input', () => updateOrderDraftTotals('disc'));
     }
@@ -3080,13 +3178,24 @@
       $('ordForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const existingId = $('ordId').value;
-        let sub = 0;
+        let itemsSub = 0;
         let area = 0;
+        let qtyTot = 0;
         ordDraftItems.forEach((it) => {
           const c = calcOrderItem(it);
-          sub += c.total;
+          itemsSub += c.total;
           area += c.area;
+          if (it.type !== 'kg') qtyTot += Math.max(0, Number(it.qty) || 0);
         });
+        const delivOn = Boolean($('ordDelivChk')?.checked);
+        const delivAmt = delivOn ? Math.max(0, Number($('ordDelivAmt')?.value) || 0) : 0;
+        const laborOn = Boolean($('ordLaborChk')?.checked);
+        const laborUnit = laborOn ? Math.max(0, Number($('ordLaborUnitAmt')?.value) || 0) : 0;
+        const laborSqm = laborOn ? Math.max(0, Number($('ordLaborSqmAmt')?.value) || 0) : 0;
+        const laborTotal = laborOn
+          ? (ordLaborMode === 'sqm' && area > 0 ? Math.round(laborSqm * area) : Math.round(laborUnit * (qtyTot > 0 ? qtyTot : 1)))
+          : 0;
+        const sub = itemsSub + delivAmt + laborTotal;
         const disc = Math.max(0, Math.min(sub, Number($('ordDiscount').value) || 0));
         const finalTot = Math.max(0, sub - disc);
         const orderObj = {
@@ -3095,8 +3204,15 @@
           date: todayISO(),
           customer: $('ordCustomer').value.trim(),
           phone: $('ordPhone').value.trim(),
-          status: $('ordStatus').value || 'new',
+          status: existingId ? (editingOrderStatus || 'new') : 'new',
           note: $('ordNote').value.trim(),
+          delivery_enabled: delivOn,
+          delivery_amount: Math.round(delivAmt),
+          labor_enabled: laborOn,
+          labor_mode: ordLaborMode,
+          labor_unit: Math.round(laborUnit),
+          labor_sqm: Math.round(laborSqm),
+          labor_total: Math.round(laborTotal),
           items: JSON.parse(JSON.stringify(ordDraftItems)),
           total_area: Number(area.toFixed(4)),
           subtotal: Math.round(sub),
