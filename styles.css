@@ -1259,3 +1259,29 @@ button, input, select { font-family: inherit; color: inherit; }
   min-width: 170px !important;
   padding: 9px 18px !important;
 }
+
+/* ===== Daily Sales Accordion ===== */
+.rday-row.is-open {
+  background: rgba(56, 189, 248, 0.12);
+}
+.rday-row.is-open .rday-btn {
+  color: #38bdf8;
+  font-weight: 900;
+}
+.rday-expand-row > td {
+  padding: 0 !important;
+  background: rgba(15, 23, 42, 0.55);
+  border-bottom: 2px solid rgba(56, 189, 248, 0.35);
+}
+.rday-inner-wrap {
+  padding: 8px 10px 10px;
+  overflow-x: auto;
+}
+.rday-inner-tbl {
+  width: 100%;
+  font-size: 12.5px;
+}
+.rday-inner-tbl th {
+  font-size: 11px;
+  opacity: 0.78;
+}

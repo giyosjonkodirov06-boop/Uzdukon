@@ -1,5 +1,5 @@
 // UzDokon SaaS Service Worker (Network-first with offline fallback for iPhone & Android PWA)
-const CACHE_NAME = 'uzdokon-saas-v20270101_6';
+const CACHE_NAME = 'uzdokon-saas-v20270101_8';
 const SHELL_ASSETS = [
   './',
   './index.html',

@@ -43,9 +43,33 @@
   let editingOrderStatus = 'new';
   let pendingOrderCheckout = null;
 
+  function calcItemLabor(it, c) {
+    if (!it || !it.laborOn) return 0;
+    if (it.type === 'area') {
+      const mode = it.laborMode === 'sqm' ? 'sqm' : 'unit';
+      if (mode === 'sqm') {
+        const rate = Math.max(0, Number(it.laborSqm) || 0);
+        return Math.round(rate * (c ? c.area : 0));
+      }
+      const rate = Math.max(0, Number(it.laborUnit) || 0);
+      return Math.round(rate * Math.max(0, Number(it.qty) || 0));
+    }
+    const rate = Math.max(0, Number(it.laborUnit) || 0);
+    if (it.type === 'kg') return Math.round(rate * Math.max(0, Number(it.kg) || 0));
+    if (it.type === 'length') return Math.round(rate * (c ? c.lengthM : 0));
+    return Math.round(rate * Math.max(0, Number(it.qty) || 0));
+  }
+
   function getOrderDeliveryAndLabor(order) {
     const deliv = (order && order.delivery_enabled) ? Math.max(0, Number(order.delivery_amount) || 0) : 0;
-    const labor = (order && order.labor_enabled) ? Math.max(0, Number(order.labor_total) || 0) : 0;
+    const items = (order && Array.isArray(order.items)) ? order.items : [];
+    const hasItemLabor = items.some((it) => it && it.laborOn);
+    let labor = 0;
+    if (hasItemLabor) {
+      labor = items.reduce((s, it) => s + calcItemLabor(it, calcOrderItem(it)), 0);
+    } else if (order && order.labor_enabled) {
+      labor = Math.max(0, Number(order.labor_total) || 0);
+    }
     return { deliv, labor };
   }
 
@@ -124,10 +148,11 @@
   }
 
   function makeOrderItem(type = 'area') {
-    if (type === 'unit') return { type: 'unit', name: '', qty: 1, price: 0 };
-    if (type === 'kg') return { type: 'kg', name: '', kg: 1, price: 0 };
-    if (type === 'length') return { type: 'length', name: '', len: 1, unit: 'm', qty: 1, price: 0 };
-    return { type: 'area', name: '', w: 50, h: 60, unit: 'sm', qty: 1, price: 0, unitPrice: 0 };
+    const base = { laborOn: false, laborMode: 'unit', laborUnit: 0, laborSqm: 0 };
+    if (type === 'unit') return { type: 'unit', name: '', qty: 1, price: 0, ...base };
+    if (type === 'kg') return { type: 'kg', name: '', kg: 1, price: 0, ...base };
+    if (type === 'length') return { type: 'length', name: '', len: 1, unit: 'm', qty: 1, price: 0, ...base };
+    return { type: 'area', name: '', w: 50, h: 60, unit: 'sm', qty: 1, price: 0, unitPrice: 0, ...base };
   }
 
   function calcOrderItem(it) {
@@ -260,7 +285,6 @@
                 <button type="button" class="ord-3d-btn done ${st === 'done' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="done" ${isLocked ? 'disabled' : ''}>✅ Yetkazib berildi</button>
                 <button type="button" class="ord-3d-btn cancelled ${st === 'cancelled' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="cancelled" ${isLocked ? 'disabled' : ''}>❌ Bekor qilish</button>
               </div>
-              ${isLocked ? `<button type="button" class="ord-3d-btn cancelled ord-3d-revert-btn" data-ord-revert="${escapeHtml(o.id)}">↩️ Bekor qilish</button>` : ''}
             </div>
           </div>
         </article>`;
@@ -302,6 +326,13 @@
           <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="unitPrice" min="0" step="any" value="${up}" /></label>
           <label class="field"><span>Narxi (1 m²)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
       }
+      const itemLab = calcItemLabor(it, c);
+      const labHtml = it.type === 'area'
+        ? `<div class="form-row">
+            <label class="field"><span>Usta haqi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="laborUnit" min="0" step="any" placeholder="so‘m" value="${Number(it.laborUnit) > 0 ? Math.round(Number(it.laborUnit)) : ''}" /></label>
+            <label class="field"><span>Usta haqi (1 kv.m)</span><input type="number" class="input" data-oi="${i}" data-ok="laborSqm" min="0" step="any" placeholder="so‘m" value="${Number(it.laborSqm) > 0 ? Math.round(Number(it.laborSqm)) : ''}" /></label>
+          </div>`
+        : `<label class="field"><span>Usta haqi (${it.type === 'kg' ? '1 kg' : (it.type === 'length' ? '1 m' : '1 dona')})</span><input type="number" class="input" data-oi="${i}" data-ok="laborUnit" min="0" step="any" placeholder="so‘m" value="${Number(it.laborUnit) > 0 ? Math.round(Number(it.laborUnit)) : ''}" /></label>`;
       return `
         <div class="ord-item-card">
           <div class="ord-item-top">
@@ -314,6 +345,14 @@
             ${ordDraftItems.length > 1 ? `<button type="button" class="btn btn-danger btn-sm" data-oi-del="${i}" style="padding:4px 9px;">×</button>` : ''}
           </div>
           <div class="ord-item-fields">${fieldsHtml}</div>
+          <label class="deliv-toggle" style="padding:6px 10px;font-size:12.5px;">
+            <input type="checkbox" data-oi-labor-chk="${i}" ${it.laborOn ? 'checked' : ''} style="width:16px;height:16px;" />
+            <span>👷 Usta haqi</span>
+            <strong id="ordItemLab_${i}" style="margin-left:auto;color:#fbbf24;">${it.laborOn && itemLab > 0 ? formatMoney(itemLab) : ''}</strong>
+          </label>
+          <div class="deliv-box" id="ordItemLabBox_${i}" style="padding:8px 10px;" ${it.laborOn ? '' : 'hidden'}>
+            ${labHtml}
+          </div>
           <div class="ord-item-sub">
             <span class="muted" id="ordItemDesc_${i}">${escapeHtml(c.desc)}</span>
             <strong id="ordItemTot_${i}" style="color:var(--income-l);">${formatMoney(c.total)}</strong>
@@ -330,47 +369,29 @@
       let itemsSub = 0;
       let area = 0;
       let kgTot = 0;
-      let qtyTot = 0;
+      let laborTotal = 0;
       ordDraftItems.forEach((it, i) => {
         const c = calcOrderItem(it);
+        const itemLab = calcItemLabor(it, c);
         itemsSub += c.total;
         area += c.area;
         kgTot += c.kg;
-        if (it.type !== 'kg') qtyTot += Math.max(0, Number(it.qty) || 0);
+        laborTotal += itemLab;
         const dEl = $(`ordItemDesc_${i}`);
         const tEl = $(`ordItemTot_${i}`);
+        const lEl = $(`ordItemLab_${i}`);
         if (dEl) dEl.textContent = c.desc;
         if (tEl) tEl.textContent = formatMoney(c.total);
+        if (lEl) lEl.textContent = (it.laborOn && itemLab > 0) ? formatMoney(itemLab) : '';
       });
 
       // Yetkazib berish
       const delivOn = Boolean($('ordDelivChk')?.checked);
       const delivAmt = delivOn ? Math.max(0, Number($('ordDelivAmt')?.value) || 0) : 0;
 
-      // Usta haqi (bidirectional sync: 1 donaga <-> 1 kv.m ga)
-      const laborOn = Boolean($('ordLaborChk')?.checked);
-      let laborTotal = 0;
-      if (laborOn && $('ordLaborUnitAmt') && $('ordLaborSqmAmt')) {
-        if (source === 'labor_unit') ordLaborMode = 'unit';
-        else if (source === 'labor_sqm') ordLaborMode = 'sqm';
-
-        const uIn = $('ordLaborUnitAmt');
-        const sIn = $('ordLaborSqmAmt');
-        if (ordLaborMode === 'sqm') {
-          const sqmRate = Math.max(0, Number(sIn.value) || 0);
-          laborTotal = area > 0 ? Math.round(sqmRate * area) : 0;
-          const unitRate = qtyTot > 0 ? Math.round(laborTotal / qtyTot) : 0;
-          if (source !== 'labor_unit') uIn.value = unitRate > 0 ? unitRate : '';
-        } else {
-          const unitRate = Math.max(0, Number(uIn.value) || 0);
-          laborTotal = qtyTot > 0 ? Math.round(unitRate * qtyTot) : Math.round(unitRate);
-          const sqmRate = area > 0 ? Math.round(laborTotal / area) : 0;
-          if (source !== 'labor_sqm') sIn.value = sqmRate > 0 ? sqmRate : '';
-        }
-        if ($('ordLaborTotalText')) $('ordLaborTotalText').textContent = formatMoney(laborTotal);
-      } else if ($('ordLaborTotalText')) {
-        $('ordLaborTotalText').textContent = '0 so‘m';
-      }
+      // One combined Jami usta haqi row in the bottom summary
+      if ($('ordLaborSummaryRow')) $('ordLaborSummaryRow').hidden = laborTotal <= 0;
+      if ($('ordLaborSummaryAmt')) $('ordLaborSummaryAmt').textContent = formatMoney(laborTotal);
 
       const sub = itemsSub + delivAmt + laborTotal;
       if ($('ordTotalArea')) {
@@ -412,16 +433,8 @@
     if ($('ordDelivBox')) $('ordDelivBox').hidden = !delivOn;
     if ($('ordDelivAmt')) $('ordDelivAmt').value = delivOn && Number(existingOrder.delivery_amount) > 0 ? Math.round(Number(existingOrder.delivery_amount)) : '';
 
-    // Usta haqi checkbox
-    const laborOn = Boolean(existingOrder && existingOrder.labor_enabled);
-    ordLaborMode = (existingOrder && existingOrder.labor_mode === 'sqm') ? 'sqm' : 'unit';
-    if ($('ordLaborChk')) $('ordLaborChk').checked = laborOn;
-    if ($('ordLaborBox')) $('ordLaborBox').hidden = !laborOn;
-    if ($('ordLaborUnitAmt')) $('ordLaborUnitAmt').value = laborOn && Number(existingOrder.labor_unit) > 0 ? Math.round(Number(existingOrder.labor_unit)) : '';
-    if ($('ordLaborSqmAmt')) $('ordLaborSqmAmt').value = laborOn && Number(existingOrder.labor_sqm) > 0 ? Math.round(Number(existingOrder.labor_sqm)) : '';
-
     ordDraftItems = (existingOrder && Array.isArray(existingOrder.items) && existingOrder.items.length)
-      ? JSON.parse(JSON.stringify(existingOrder.items))
+      ? JSON.parse(JSON.stringify(existingOrder.items)).map((it) => ({ laborOn: false, laborMode: 'unit', laborUnit: 0, laborSqm: 0, ...it }))
       : [makeOrderItem('area')];
     renderOrderDraftItems();
     $('orderModal').hidden = false;
@@ -1451,34 +1464,8 @@
         selectedReportDay = '';
       }
 
-      if ($('rDaysCount')) $('rDaysCount').textContent = `${dayRows.length} kun`;
-      if ($('rDaysBody')) {
-        $('rDaysBody').innerHTML = dayRows.length
-          ? dayRows.map((dr) => `
-            <tr class="rday-row" data-rday="${escapeHtml(dr.date)}">
-              <td><button type="button" class="rday-btn" data-rday="${escapeHtml(dr.date)}">📅 ${escapeHtml(fmtDay(dr.date))}</button></td>
-              <td><strong>${dr.count} ta</strong>${dr.returnedCount ? ` <span class="muted">(+${dr.returnedCount} qaytar.)</span>` : ''}</td>
-              <td style="font-weight:900;">${formatMoney(dr.total)}</td>
-              <td style="color:var(--income-l);font-weight:800;">${formatMoney(dr.paid)}</td>
-              <td style="color:${dr.debt > 0 ? 'var(--expense-l)' : 'var(--muted)'};font-weight:800;">${dr.debt > 0 ? formatMoney(dr.debt) : '—'}</td>
-            </tr>`).join('')
-          : '<tr><td colspan="5" class="muted" style="text-align:center;padding:20px;">Ma’lumot yo‘q</td></tr>';
-      }
-
-      const showDayDetail = Boolean(selectedReportDay);
-      if ($('rDaysCard')) $('rDaysCard').hidden = showDayDetail;
-      if ($('rDetailCard')) $('rDetailCard').hidden = !showDayDetail;
-
-      const dayGroups = showDayDetail
-        ? groups.filter((g) => (g.date || (g.soldAt ? String(g.soldAt).slice(0, 10) : 'Noma’lum')) === selectedReportDay)
-        : groups;
-
-      if (showDayDetail && $('rDetailTitle')) {
-        $('rDetailTitle').textContent = `📅 ${fmtDay(selectedReportDay)} — sotuvlar (${dayGroups.length} ta)`;
-      }
-
-      $('rDetailBody').innerHTML = dayGroups.length
-        ? dayGroups.map((g) => {
+      const buildSaleRowsHtml = (list) => list.length
+        ? list.map((g) => {
             const isRet = g.method === 'returned';
             const isSettled = !isRet && g.debt <= 0 && Boolean(g.settledBy);
             const discHtml = g.note ? `<div class="muted" style="color:var(--gold);font-size:11px;">${escapeHtml(g.note)}</div>` : '';
@@ -1498,7 +1485,34 @@
               <td class="no-strike">${statusCell}</td>
             </tr>`;
           }).join('')
-        : '<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">Ma’lumot yo‘q</td></tr>';
+        : '<tr><td colspan="7" class="muted" style="text-align:center;padding:16px;">Ma’lumot yo‘q</td></tr>';
+
+      if ($('rDaysCount')) $('rDaysCount').textContent = `${dayRows.length} kun`;
+      if ($('rDaysBody')) {
+        $('rDaysBody').innerHTML = dayRows.length
+          ? dayRows.map((dr) => {
+              const isOpen = selectedReportDay === dr.date;
+              const dList = isOpen
+                ? groups.filter((g) => (g.date || (g.soldAt ? String(g.soldAt).slice(0, 10) : 'Noma’lum')) === dr.date)
+                : [];
+              const expandRow = isOpen
+                ? `<tr class="rday-expand-row"><td colspan="5"><div class="rday-inner-wrap"><table class="tbl rday-inner-tbl"><thead><tr><th>Sana / Vaqt</th><th>Sotuvchi</th><th>Mijoz</th><th style="text-align:center;">Chek</th><th>Jami</th><th>Naqd</th><th>Nasiya</th></tr></thead><tbody>${buildSaleRowsHtml(dList)}</tbody></table></div></td></tr>`
+                : '';
+              return `
+                <tr class="rday-row ${isOpen ? 'is-open' : ''}" data-rday="${escapeHtml(dr.date)}">
+                  <td><button type="button" class="rday-btn" data-rday="${escapeHtml(dr.date)}">${isOpen ? '▾' : '▸'} 📅 ${escapeHtml(fmtDay(dr.date))}</button></td>
+                  <td><strong>${dr.count} ta</strong>${dr.returnedCount ? ` <span class="muted">(+${dr.returnedCount} qaytar.)</span>` : ''}</td>
+                  <td style="font-weight:900;">${formatMoney(dr.total)}</td>
+                  <td style="color:var(--income-l);font-weight:800;">${formatMoney(dr.paid)}</td>
+                  <td style="color:${dr.debt > 0 ? 'var(--expense-l)' : 'var(--muted)'};font-weight:800;">${dr.debt > 0 ? formatMoney(dr.debt) : '—'}</td>
+                </tr>${expandRow}`;
+            }).join('')
+          : '<tr><td colspan="5" class="muted" style="text-align:center;padding:20px;">Ma’lumot yo‘q</td></tr>';
+      }
+
+      if ($('rDaysCard')) $('rDaysCard').hidden = false;
+      if ($('rDetailCard')) $('rDetailCard').hidden = true;
+      if ($('rDetailBody')) $('rDetailBody').innerHTML = '';
     } else if (activeView === 'staff') {
       $('shStaffBody').innerHTML = shopData.staff.map((s) => `
         <tr>
@@ -3112,6 +3126,21 @@
       });
 
       const handleOrdItemInput = (e) => {
+        const labChk = e.target.closest('[data-oi-labor-chk]');
+        if (labChk) {
+          const idx = Number(labChk.dataset.oiLaborChk);
+          const it = ordDraftItems[idx];
+          if (!it) return;
+          it.laborOn = Boolean(labChk.checked);
+          const box = $(`ordItemLabBox_${idx}`);
+          if (box) box.hidden = !it.laborOn;
+          if (!it.laborOn) {
+            it.laborUnit = 0;
+            it.laborSqm = 0;
+          }
+          updateOrderDraftTotals('calc');
+          return;
+        }
         const el = e.target.closest('[data-oi][data-ok]');
         if (!el) return;
         const idx = Number(el.dataset.oi);
@@ -3133,6 +3162,28 @@
             const uEl = $('ordItemsList').querySelector(`[data-oi="${idx}"][data-ok="unitPrice"]`);
             if (uEl) uEl.value = it.unitPrice;
           }
+          // Bidirectional sync for per-item Usta haqi (1 dona <-> 1 kv.m)
+          if (key === 'laborUnit') {
+            it.laborMode = 'unit';
+            it.laborSqm = areaOne > 0 ? Math.round((Number(it.laborUnit) || 0) / areaOne) : 0;
+            const sEl = $('ordItemsList').querySelector(`[data-oi="${idx}"][data-ok="laborSqm"]`);
+            if (sEl) sEl.value = it.laborSqm > 0 ? it.laborSqm : '';
+          } else if (key === 'laborSqm') {
+            it.laborMode = 'sqm';
+            it.laborUnit = Math.round((Number(it.laborSqm) || 0) * areaOne);
+            const uEl = $('ordItemsList').querySelector(`[data-oi="${idx}"][data-ok="laborUnit"]`);
+            if (uEl) uEl.value = it.laborUnit > 0 ? it.laborUnit : '';
+          } else if (it.laborOn && (key === 'w' || key === 'h' || key === 'unit')) {
+            if (it.laborMode === 'sqm') {
+              it.laborUnit = Math.round((Number(it.laborSqm) || 0) * areaOne);
+              const uEl = $('ordItemsList').querySelector(`[data-oi="${idx}"][data-ok="laborUnit"]`);
+              if (uEl) uEl.value = it.laborUnit > 0 ? it.laborUnit : '';
+            } else {
+              it.laborSqm = areaOne > 0 ? Math.round((Number(it.laborUnit) || 0) / areaOne) : 0;
+              const sEl = $('ordItemsList').querySelector(`[data-oi="${idx}"][data-ok="laborSqm"]`);
+              if (sEl) sEl.value = it.laborSqm > 0 ? it.laborSqm : '';
+            }
+          }
         }
         updateOrderDraftTotals('calc');
       };
@@ -3150,24 +3201,6 @@
       $('ordDelivAmt').addEventListener('input', () => updateOrderDraftTotals('calc'));
       $('ordDelivAmt').addEventListener('focusin', (e) => { try { e.target.select(); } catch {} });
     }
-    if ($('ordLaborChk')) {
-      $('ordLaborChk').addEventListener('change', (e) => {
-        if ($('ordLaborBox')) $('ordLaborBox').hidden = !e.target.checked;
-        if (!e.target.checked) {
-          if ($('ordLaborUnitAmt')) $('ordLaborUnitAmt').value = '';
-          if ($('ordLaborSqmAmt')) $('ordLaborSqmAmt').value = '';
-        }
-        updateOrderDraftTotals('calc');
-      });
-    }
-    if ($('ordLaborUnitAmt')) {
-      $('ordLaborUnitAmt').addEventListener('input', () => updateOrderDraftTotals('labor_unit'));
-      $('ordLaborUnitAmt').addEventListener('focusin', (e) => { try { e.target.select(); } catch {} });
-    }
-    if ($('ordLaborSqmAmt')) {
-      $('ordLaborSqmAmt').addEventListener('input', () => updateOrderDraftTotals('labor_sqm'));
-      $('ordLaborSqmAmt').addEventListener('focusin', (e) => { try { e.target.select(); } catch {} });
-    }
     if ($('ordDiscount')) {
       $('ordDiscount').addEventListener('input', () => updateOrderDraftTotals('disc'));
     }
@@ -3180,21 +3213,16 @@
         const existingId = $('ordId').value;
         let itemsSub = 0;
         let area = 0;
-        let qtyTot = 0;
+        let laborTotal = 0;
         ordDraftItems.forEach((it) => {
           const c = calcOrderItem(it);
           itemsSub += c.total;
           area += c.area;
-          if (it.type !== 'kg') qtyTot += Math.max(0, Number(it.qty) || 0);
+          laborTotal += calcItemLabor(it, c);
         });
         const delivOn = Boolean($('ordDelivChk')?.checked);
         const delivAmt = delivOn ? Math.max(0, Number($('ordDelivAmt')?.value) || 0) : 0;
-        const laborOn = Boolean($('ordLaborChk')?.checked);
-        const laborUnit = laborOn ? Math.max(0, Number($('ordLaborUnitAmt')?.value) || 0) : 0;
-        const laborSqm = laborOn ? Math.max(0, Number($('ordLaborSqmAmt')?.value) || 0) : 0;
-        const laborTotal = laborOn
-          ? (ordLaborMode === 'sqm' && area > 0 ? Math.round(laborSqm * area) : Math.round(laborUnit * (qtyTot > 0 ? qtyTot : 1)))
-          : 0;
+        const laborOn = laborTotal > 0;
         const sub = itemsSub + delivAmt + laborTotal;
         const disc = Math.max(0, Math.min(sub, Number($('ordDiscount').value) || 0));
         const finalTot = Math.max(0, sub - disc);
@@ -3209,9 +3237,6 @@
           delivery_enabled: delivOn,
           delivery_amount: Math.round(delivAmt),
           labor_enabled: laborOn,
-          labor_mode: ordLaborMode,
-          labor_unit: Math.round(laborUnit),
-          labor_sqm: Math.round(laborSqm),
           labor_total: Math.round(laborTotal),
           items: JSON.parse(JSON.stringify(ordDraftItems)),
           total_area: Number(area.toFixed(4)),
@@ -3523,9 +3548,11 @@
     }
     if ($('rDaysBody')) {
       $('rDaysBody').addEventListener('click', (e) => {
+        if (e.target.closest('[data-view-rcp]') || e.target.closest('[data-debt-hist]')) return;
         const el = e.target.closest('[data-rday]');
         if (!el) return;
-        selectedReportDay = el.dataset.rday;
+        const clicked = el.dataset.rday;
+        selectedReportDay = (selectedReportDay === clicked) ? '' : clicked;
         renderShopActive();
       });
     }
