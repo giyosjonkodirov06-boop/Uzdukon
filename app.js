@@ -1746,8 +1746,9 @@
             : (isSettled ? `<div class="rcp-r" style="color:#6d28d9;font-weight:800;"><span>Holat:</span><span>Yechildi · ${escapeHtml(g.settledBy)}</span></div>` : '')) +
           `<hr class="rcp-hr"/><div style="text-align:center;font-size:11.5px;color:#475569;">Xaridingiz uchun rahmat!</div>`;
         activeViewRcpKey = key;
+        const isOrderRcp = String(key).startsWith('ORD-');
         if ($('viewRcpRefundBtn')) {
-          $('viewRcpRefundBtn').hidden = !isShopAdmin();
+          $('viewRcpRefundBtn').hidden = isOrderRcp || !isShopAdmin();
           const isRet = g.method === 'returned';
           $('viewRcpRefundBtn').textContent = isRet ? '♻️ Tiklash' : '↩️ Qaytarish';
           $('viewRcpRefundBtn').className = isRet ? 'btn btn-income' : 'btn btn-danger';
@@ -1758,7 +1759,7 @@
 
     if ($('viewRcpRefundBtn')) {
       $('viewRcpRefundBtn').addEventListener('click', async () => {
-        if (!isShopAdmin() || !activeViewRcpKey) return;
+        if (!isShopAdmin() || !activeViewRcpKey || String(activeViewRcpKey).startsWith('ORD-')) return;
         const g = groupByReceipt(shopData.income).find((x) => x.key === activeViewRcpKey);
         if (!g) return;
         const isRet = g.method === 'returned';
