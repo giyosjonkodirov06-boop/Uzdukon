@@ -349,12 +349,13 @@
             <label class="field"><span>Usta haqi (1 kv.m)</span><input type="number" class="input" data-oi="${i}" data-ok="laborSqm" min="0" step="any" placeholder="so‘m" value="${Number(it.laborSqm) > 0 ? Math.round(Number(it.laborSqm)) : ''}" /></label>
           </div>`
         : `<label class="field"><span>Usta haqi (${it.type === 'kg' ? '1 kg' : (it.type === 'length' ? '1 m' : '1 dona')})</span><input type="number" class="input" data-oi="${i}" data-ok="laborUnit" min="0" step="any" placeholder="so‘m" value="${Number(it.laborUnit) > 0 ? Math.round(Number(it.laborUnit)) : ''}" /></label>`;
+      const displayNo = ordDraftItems.length - i;
       const isNewCard = i === ordAnimIndex;
       return `
-        <div class="ord-item-card ord-theme-${i % 6} ${isNewCard ? 'is-entering is-pulse' : ''}">
+        <div class="ord-item-card ord-theme-${(displayNo - 1) % 6} ${isNewCard ? 'is-entering is-pulse' : ''}">
           <div class="ord-item-top">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="ord-item-num ${isNewCard ? 'is-bump' : ''}">#${i + 1}</span>
+              <span class="ord-item-num ${isNewCard ? 'is-bump' : ''}">#${displayNo}</span>
               <div class="ord-type-tabs">
                 <button type="button" class="ord-type-btn ${it.type === 'unit' ? 'active' : ''}" data-oi-type="${i}" data-type="unit">Dona</button>
                 <button type="button" class="ord-type-btn ${it.type === 'length' ? 'active' : ''}" data-oi-type="${i}" data-type="length">O‘lcham (m/sm)</button>
@@ -3139,15 +3140,14 @@
     }
     if ($('ordAddItemBtn')) {
       $('ordAddItemBtn').addEventListener('click', () => {
-        const lastType = ordDraftItems.length ? ordDraftItems[ordDraftItems.length - 1].type : 'area';
-        ordDraftItems.push(makeOrderItem(lastType));
-        ordAnimIndex = ordDraftItems.length - 1;
+        const lastType = ordDraftItems.length ? ordDraftItems[0].type : 'area';
+        ordDraftItems.unshift(makeOrderItem(lastType));
+        ordAnimIndex = 0;
         renderOrderDraftItems();
         requestAnimationFrame(() => {
-          const cards = document.querySelectorAll('#ordItemsList .ord-item-card');
-          const lastCard = cards[cards.length - 1];
-          if (lastCard && lastCard.scrollIntoView) {
-            lastCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          const head = document.querySelector('#orderModal .ord-items-head');
+          if (head && head.scrollIntoView) {
+            head.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }
         });
       });

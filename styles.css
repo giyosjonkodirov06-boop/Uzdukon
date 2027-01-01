@@ -1363,3 +1363,14 @@ button, input, select { font-family: inherit; color: inherit; }
 .ord-item-card input::placeholder {
   opacity: 0.48;
 }
+
+/* ===== Sticky Buyurtma Tarkibi Header (+ Yana qo‘shish never scrolls away) ===== */
+.ord-items-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--card, #1e293b);
+  padding: 8px 4px;
+  margin-top: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
