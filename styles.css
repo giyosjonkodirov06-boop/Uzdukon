@@ -1236,3 +1236,26 @@ button, input, select { font-family: inherit; color: inherit; }
   min-width: 195px;
   margin-left: auto;
 }
+
+/* ===== Horizontal Glossy 3D Buttons + Stronger Dim When Locked ===== */
+.ord-3d-row {
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+.ord-3d-btn {
+  min-width: auto !important;
+  padding: 9px 16px !important;
+  font-size: 13.5px !important;
+}
+.ord-3d-btn:disabled {
+  opacity: 0.26 !important;
+  filter: grayscale(0.78) !important;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2) !important;
+  cursor: not-allowed !important;
+}
+.ord-3d-revert-btn {
+  min-width: 170px !important;
+  padding: 9px 18px !important;
+}
