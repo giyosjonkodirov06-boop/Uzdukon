@@ -39,6 +39,34 @@
   let orderSearch = '';
   let ordDraftItems = [];
   let ordSyncLock = false;
+  let pendingOrderCheckout = null;
+
+  function openOrderCheckoutModal(order) {
+    if (!order) return;
+    pendingOrderCheckout = order;
+    const rawSub = Math.round(Number(order.subtotal || order.final_total || 0));
+    const preFinal = Math.round(Number(order.final_total || rawSub));
+    const preDisc = Math.max(0, rawSub - preFinal);
+    const prePct = rawSub > 0 ? Math.round((preDisc / rawSub) * 10000) / 100 : 0;
+    const items = Array.isArray(order.items) ? order.items : [];
+    $('rcpPaper').innerHTML =
+      getReceiptHeaderHtml() +
+      `<div style="text-align:center;font-size:11.5px;color:#b45309;font-weight:800;margin-top:2px;">🏆 BUYURTMA HISOBI</div>` +
+      `<div style="font-size:12px;margin-top:4px;">Mijoz: <strong>${escapeHtml(order.customer || 'Mijoz')}</strong>${order.phone ? ` (${escapeHtml(order.phone)})` : ''}</div>` +
+      `<hr class="rcp-hr"/>` +
+      items.map((it) => {
+        const c = calcOrderItem(it);
+        return `<div class="rcp-r"><span>${escapeHtml(it.name || 'Mahsulot')} (${escapeHtml(c.desc)})</span><strong>${formatMoney(c.total)}</strong></div>`;
+      }).join('') +
+      `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(rawSub)}</span></div>`;
+    $('rcpDiscPct').value = prePct > 0 ? prePct : '';
+    $('rcpFinalIn').value = preFinal;
+    $('rcpPaidIn').value = preFinal;
+    $('rcpCustIn').value = order.customer || '';
+    $('rcpPhoneIn').value = order.phone || '';
+    updateRcpCalc();
+    $('rcpModal').hidden = false;
+  }
 
   // Encode / decode optional delivery info inside saas_expenses.note (works with zero SQL migration)
   function encodeExpNote(enabled, amount, car) {
@@ -1257,13 +1285,9 @@
             return isMySale || iSettled;
           });
       const activeGroups = groups.filter((g) => g.method !== 'returned');
-      const deliveredOrders = (shopData.orders || []).filter((o) => {
-        if (o.status !== 'done') return false;
-        const dStr = o.delivered_date || o.date || '';
-        return inRange(dStr);
-      });
-      const tOrdDeliv = deliveredOrders.reduce((s, o) => s + Number(o.final_total || 0), 0);
-      const tInc = activeGroups.reduce((s, g) => s + Number(g.total || 0), 0) + tOrdDeliv;
+      const orderGroups = activeGroups.filter((g) => String(g.key).startsWith('ORD-'));
+      const tOrdDeliv = orderGroups.reduce((s, g) => s + Number(g.total || 0), 0);
+      const tInc = activeGroups.reduce((s, g) => s + Number(g.total || 0), 0);
       const rangeExpenses = shopData.expenses.filter((x) => inRange(x.date));
       const tExpGoods = rangeExpenses.reduce((s, x) => s + Number(x.total || 0), 0);
       const tExpDeliv = rangeExpenses.reduce((s, x) => s + parseExpDelivery(x).amount, 0);
@@ -1283,25 +1307,16 @@
 
       if ($('rOrdDelivBody')) {
         if ($('rOrdDelivSum')) $('rOrdDelivSum').textContent = formatMoney(tOrdDeliv);
-        $('rOrdDelivBody').innerHTML = deliveredOrders.length
-          ? deliveredOrders.map((o) => {
-              const items = Array.isArray(o.items) ? o.items : [];
-              const summary = items.map((it) => `${it.name || 'Mahsulot'} (${it.type === 'kg' ? `${it.kg}kg` : (it.type === 'area' ? `${it.w}×${it.h}×${it.qty}` : `${it.qty}ta`)})`).join(', ');
-              const areaSum = Number(o.total_area || 0);
-              const kgSum = items.reduce((s, it) => s + (it.type === 'kg' ? (Number(it.kg) || 0) : 0), 0);
-              const mParts = [];
-              if (areaSum > 0) mParts.push(`${areaSum.toFixed(2)} m²`);
-              if (kgSum > 0) mParts.push(`${kgSum.toFixed(2)} kg`);
-              return `<tr>
-                <td>${escapeHtml(o.delivered_date || o.date || '')}</td>
-                <td><strong>${escapeHtml(o.customer || 'Mijoz')}</strong></td>
-                <td>${escapeHtml(o.phone || '—')}</td>
-                <td>${escapeHtml(summary)}</td>
-                <td>${mParts.join(' / ') || '—'}</td>
-                <td>${Number(o.discount || 0) > 0 ? `−${formatMoney(o.discount)}` : '—'}</td>
-                <td style="font-weight:900;">${formatMoney(o.final_total || 0)}</td>
-              </tr>`;
-            }).join('')
+        $('rOrdDelivBody').innerHTML = orderGroups.length
+          ? orderGroups.map((g) => `<tr>
+              <td>${escapeHtml(g.date || '')}</td>
+              <td><strong>${escapeHtml(g.customer || 'Mijoz')}</strong></td>
+              <td>${escapeHtml(g.phone || '—')}</td>
+              <td><button type="button" class="ord-gold-chk-btn" data-view-rcp="${escapeHtml(g.key)}">🧾 Chek (${g.items.length})</button></td>
+              <td style="color:#047857;font-weight:800;">${formatMoney(g.paid)}</td>
+              <td style="color:${g.debt > 0 ? '#b91c1c' : '#574200'};font-weight:800;">${g.debt > 0 ? formatMoney(g.debt) : '—'}</td>
+              <td style="font-weight:900;">${formatMoney(g.total)}</td>
+            </tr>`).join('')
           : '<tr><td colspan="7" style="text-align:center;padding:14px;opacity:0.75;">Bu davrda yetkazib berilgan buyurtma yo‘q</td></tr>';
       }
 
@@ -1540,6 +1555,9 @@
   }
 
   function getRawCartTotal() {
+    if (pendingOrderCheckout) {
+      return Math.round(Number(pendingOrderCheckout.subtotal || pendingOrderCheckout.final_total || 0));
+    }
     return cart.reduce((s, c) => s + getCartItemTotal(c), 0);
   }
 
@@ -1601,7 +1619,10 @@
 
   function bindEvents() {
     document.querySelectorAll('.auth-tab').forEach((b) => b.addEventListener('click', () => setAuthTab(b.dataset.atab)));
-    document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; }));
+    document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.close === 'rcpModal') pendingOrderCheckout = null;
+      $(b.dataset.close).hidden = true;
+    }));
 
     // Clickable settled debt badge -> show full payment history modal
     document.addEventListener('click', (e) => {
@@ -2697,15 +2718,16 @@
 
     let isSavingSale = false;
     $('rcpConfirmBtn').addEventListener('click', async () => {
-      if (isSavingSale || !cart.length) return;
+      if (isSavingSale || (!cart.length && !pendingOrderCheckout)) return;
+      const ordSnap = pendingOrderCheckout;
       const rawTotal = getRawCartTotal();
       const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
       const discAmt = Math.max(0, rawTotal - finalTotal);
       const discPct = rawTotal > 0 ? Math.round((discAmt / rawTotal) * 10000) / 100 : 0;
       const paid = Math.max(0, Math.min(finalTotal, Number($('rcpPaidIn').value) || 0));
       const debt = Math.max(0, finalTotal - paid);
-      const customer = $('rcpCustIn').value.trim() || $('shCustomer').value.trim();
-      const phone = $('rcpPhoneIn').value.trim() || $('shPhone').value.trim();
+      const customer = $('rcpCustIn').value.trim() || (ordSnap ? (ordSnap.customer || '') : $('shCustomer').value.trim());
+      const phone = $('rcpPhoneIn').value.trim() || (ordSnap ? (ordSnap.phone || '') : $('shPhone').value.trim());
       if (debt > 0 && (!customer || phone.replace(/\D/g, '').length < 7)) {
         toast('Nasiya uchun ism va telefon shart!', true);
         return;
@@ -2718,6 +2740,78 @@
       confirmBtn.textContent = '⏳ Saqlanmoqda...';
 
       try {
+        if (ordSnap) {
+          const rcpNo = `ORD-${uid('r')}`;
+          const nowISO = new Date().toISOString();
+          const dateStr = todayISO();
+          const items = Array.isArray(ordSnap.items) ? ordSnap.items : [];
+          const summary = items.map((it) => `${it.name || 'Mahsulot'} (${calcOrderItem(it).desc})`).join(', ');
+          const discNote = discAmt > 0 ? `Buyurtma · Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : 'Buyurtma';
+
+          let remainingFinal = finalTotal;
+          const incomeRows = [];
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            const c = calcOrderItem(it);
+            let lineTotal;
+            if (i === items.length - 1) lineTotal = Math.max(0, remainingFinal);
+            else {
+              lineTotal = rawTotal > 0 ? Math.round((c.total / rawTotal) * finalTotal) : 0;
+              remainingFinal -= lineTotal;
+            }
+            const unitStr = it.type === 'kg' ? 'kg' : (it.type === 'length' ? (it.unit || 'm') : (it.type === 'area' ? 'm²' : 'dona'));
+            const qtyVal = it.type === 'kg' ? (Number(it.kg) || 0) : (it.type === 'area' ? Number(c.area.toFixed(2)) : (it.type === 'length' ? Number(c.lengthM.toFixed(2)) : (Number(it.qty) || 0)));
+            incomeRows.push({
+              id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: null,
+              product_name: it.name || 'Buyurtma mahsuloti', unit: unitStr, qty: qtyVal, price: Number(it.price) || 0, total: lineTotal,
+              paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
+              method: debt > 0 && paid === 0 ? 'debt' : 'cash',
+              date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
+              seller_id: session.user.id, seller_name: session.user.name,
+            });
+          }
+          const debtRow = debt > 0
+            ? {
+                id: uid('dbt'), shop_id: session.shop.id, receipt_no: rcpNo, customer, phone,
+                items_summary: summary, total: finalTotal, paid, remaining: debt, date: dateStr, sold_at: nowISO,
+                seller_id: session.user.id, seller_name: session.user.name, note: discNote,
+                payments: paid > 0 ? [{ amount: paid, date: dateStr, time: nowISO, by: session.user.name }] : [],
+              }
+            : null;
+
+          try {
+            for (const row of incomeRows) {
+              await sbFetch('saas_income', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(row) });
+            }
+            if (debtRow) {
+              await sbFetch('saas_debts', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(debtRow) });
+            }
+          } catch {
+            const q = loadQueue();
+            q.push({ stockUpdates: [], incomeRows, debtRow, createdAt: nowISO });
+            saveQueue(q);
+            shopData.income = [...incomeRows, ...shopData.income];
+            if (debtRow) shopData.debts = [debtRow, ...shopData.debts];
+            saveShopCache();
+          }
+
+          ordSnap.status = 'done';
+          ordSnap.delivered_date = dateStr;
+          ordSnap.receipt_no = rcpNo;
+          ordSnap.discount = discAmt;
+          ordSnap.final_total = finalTotal;
+          saveOrdersLocal(shopData.orders);
+          try { await sbFetch(`saas_orders?id=eq.${encodeURIComponent(ordSnap.id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'done', discount: discAmt, final_total: finalTotal }) }); } catch {}
+
+          pendingOrderCheckout = null;
+          $('rcpModal').hidden = true;
+          updateOrderBadge();
+          if (typeof playCashRegisterSound === 'function') playCashRegisterSound();
+          toast(debt > 0 ? `Buyurtma hisobga o‘tdi! Naqd: ${formatMoney(paid)}, Nasiya: ${formatMoney(debt)}` : 'Yetkazib berildi — hisobga qo‘shildi! 🏆');
+          await loadShopData();
+          return;
+        }
+
         const cartSnapshot = cart.slice();
         cart = [];
         $('shOpenReceipt').disabled = true;
@@ -3044,10 +3138,11 @@
           if (!o || o.status === nextSt) return;
           const ok = typeof askIconConfirm === 'function' ? await askIconConfirm() : true;
           if (!ok) return;
-          o.status = nextSt;
           if (nextSt === 'done') {
-            o.delivered_date = todayISO();
+            openOrderCheckoutModal(o);
+            return;
           }
+          o.status = nextSt;
           saveOrdersLocal(shopData.orders);
           try {
             await sbFetch(`saas_orders?id=eq.${encodeURIComponent(id)}`, {
@@ -3057,15 +3152,40 @@
           } catch {}
           updateOrderBadge();
           renderOrdersView();
-          if (nextSt === 'done') {
-            toast('Yetkazib berildi — hisobga qo‘shildi! 🏆');
-          } else if (nextSt === 'cancelled') {
+          if (nextSt === 'cancelled') {
             toast('Buyurtma bekor qilindi (joyida hira qoldirildi)');
           } else {
             toast(`Holat o‘zgardi: ${ORD_STATUS_LABEL[nextSt] || nextSt}`);
           }
           return;
         }
+      });
+    }
+    if ($('rOrdDelivBody')) {
+      $('rOrdDelivBody').addEventListener('click', (e) => {
+        const rBtn = e.target.closest('[data-view-rcp]');
+        if (!rBtn) return;
+        const key = rBtn.dataset.viewRcp;
+        const g = groupByReceipt(shopData.income).find((x) => x.key === key);
+        if (!g) return;
+        const itemsHtml = g.items
+          .map((i) => `<div class="rcp-r"><span>${escapeHtml(i.product_name)} (${i.qty} ${escapeHtml(i.unit || '')})</span><strong>${formatMoney(i.total)}</strong></div>`)
+          .join('');
+        $('viewRcpPaper').innerHTML =
+          getReceiptHeaderHtml() +
+          `<div style="text-align:center;font-size:11.5px;color:#b45309;font-weight:800;margin-top:2px;">🏆 BUYURTMA CHEKI</div>` +
+          `<div style="text-align:center;font-size:11.5px;color:#475569;">${formatDateTime(g.soldAt)}</div>` +
+          `<div style="font-size:12px;margin-top:6px;">Sotuvchi: <strong>${escapeHtml(g.sellerName || '—')}</strong></div>` +
+          `<div style="font-size:12px;">Mijoz: <strong>${escapeHtml(g.customer || 'Mijoz')}</strong>${g.phone ? ` (${escapeHtml(g.phone)})` : ''}</div>` +
+          `<hr class="rcp-hr"/>` + itemsHtml + `<hr class="rcp-hr"/>` +
+          (g.note ? `<div class="rcp-r" style="font-size:12px;color:#b45309;"><span>Izoh:</span><span>${escapeHtml(g.note)}</span></div>` : '') +
+          `<div class="rcp-r" style="font-size:15px;font-weight:900;"><span>JAMI:</span><span>${formatMoney(g.total)}</span></div>` +
+          `<div class="rcp-r" style="color:#047857;font-weight:700;"><span>To‘landi (Naqd):</span><span>${formatMoney(g.paid)}</span></div>` +
+          (g.debt > 0 ? `<div class="rcp-r" style="color:#b91c1c;font-weight:900;"><span>Nasiya:</span><span>${formatMoney(g.debt)}</span></div>` : '') +
+          `<hr class="rcp-hr"/><div style="text-align:center;font-size:11.5px;color:#475569;">Xaridingiz uchun rahmat!</div>`;
+        activeViewRcpKey = key;
+        if ($('viewRcpRefundBtn')) $('viewRcpRefundBtn').hidden = true;
+        $('viewRcpModal').hidden = false;
       });
     }
 

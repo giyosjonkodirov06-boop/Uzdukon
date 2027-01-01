@@ -1119,3 +1119,101 @@ button, input, select { font-family: inherit; color: inherit; }
 .ord-gold-tbl tr:hover td {
   background: rgba(255, 255, 255, 0.22);
 }
+
+/* ===== Vertical Glossy 3D Pill Status Buttons (matching OK/Cancel reference) ===== */
+.ord-3d-row {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 8px !important;
+  margin-top: 6px;
+}
+.ord-3d-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 210px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  border: 3px solid #cbd5e1;
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.35),
+    inset 0 2px 3px rgba(255, 255, 255, 0.65),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.12s ease;
+}
+.ord-3d-btn::before {
+  content: '';
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 2px;
+  height: 46%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.12) 100%);
+  pointer-events: none;
+}
+.ord-3d-btn > * {
+  position: relative;
+  z-index: 1;
+}
+.ord-3d-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+.ord-3d-btn:active {
+  transform: translateY(2px);
+}
+.ord-3d-btn.new {
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 55%, #92400e 100%);
+  box-shadow: 0 4px 10px rgba(217, 119, 6, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.6), inset 0 -3px 6px rgba(0, 0, 0, 0.28);
+}
+.ord-3d-btn.progress {
+  background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 55%, #1e3a8a 100%);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.6), inset 0 -3px 6px rgba(0, 0, 0, 0.28);
+}
+.ord-3d-btn.ready {
+  background: linear-gradient(180deg, #57e000 0%, #2ab800 55%, #147a00 100%);
+  box-shadow: 0 4px 10px rgba(42, 184, 0, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.6), inset 0 -3px 6px rgba(0, 0, 0, 0.28);
+}
+.ord-3d-btn.done {
+  background: linear-gradient(180deg, #fde047 0%, #d97706 60%, #78350f 100%);
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.68);
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.45), inset 0 2px 3px rgba(255, 255, 255, 0.72), inset 0 -3px 6px rgba(0, 0, 0, 0.28);
+}
+.ord-3d-btn.cancelled {
+  background: linear-gradient(180deg, #f43f3f 0%, #c80000 55%, #7a0000 100%);
+  box-shadow: 0 4px 10px rgba(200, 0, 0, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.6), inset 0 -3px 6px rgba(0, 0, 0, 0.28);
+}
+.ord-3d-btn.is-active {
+  border-color: #ffffff;
+  box-shadow:
+    0 0 0 3px rgba(56, 189, 248, 0.75),
+    0 4px 14px rgba(0, 0, 0, 0.42),
+    inset 0 2px 3px rgba(255, 255, 255, 0.75);
+}
+.ord-gold-chk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #3b2800;
+  background: linear-gradient(180deg, #4b3300 0%, #1c1200 100%);
+  color: #fde047;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ord-gold-chk-btn:hover {
+  filter: brightness(1.18);
+}
