@@ -112,6 +112,10 @@
     $('rcpPaidIn').value = preFinal;
     $('rcpCustIn').value = order.customer || '';
     $('rcpPhoneIn').value = order.phone || '';
+    if ($('rcpDelivWrap')) $('rcpDelivWrap').hidden = true;
+    if ($('rcpDelivChk')) $('rcpDelivChk').checked = false;
+    if ($('rcpDelivBox')) $('rcpDelivBox').hidden = true;
+    if ($('rcpDelivAmt')) $('rcpDelivAmt').value = '';
     updateRcpCalc();
     $('rcpModal').hidden = false;
   }
@@ -1679,11 +1683,26 @@
       : '<div class="muted" style="text-align:center;padding:12px;">Savat bo‘sh</div>';
   }
 
+  function getRcpDelivAmt() {
+    if (pendingOrderCheckout) return 0;
+    return ($('rcpDelivChk')?.checked) ? Math.max(0, Number($('rcpDelivAmt')?.value) || 0) : 0;
+  }
+
+  function renderCartRcpPaper() {
+    if (pendingOrderCheckout) return;
+    const deliv = getRcpDelivAmt();
+    const tot = getRawCartTotal();
+    $('rcpPaper').innerHTML = getReceiptHeaderHtml() + `<hr class="rcp-hr"/>` +
+      cart.map((c) => `<div class="rcp-r"><span>${escapeHtml(c.name)} (${c.qty} ${escapeHtml(c.unit || '')})</span><strong>${formatMoney(getCartItemTotal(c))}</strong></div>`).join('') +
+      (deliv > 0 ? `<div class="rcp-r"><span>🚚 Yetkazib berish</span><strong>${formatMoney(deliv)}</strong></div>` : '') +
+      `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(tot)}</span></div>`;
+  }
+
   function getRawCartTotal() {
     if (pendingOrderCheckout) {
       return Math.round(Number(pendingOrderCheckout.subtotal || pendingOrderCheckout.final_total || 0));
     }
-    return cart.reduce((s, c) => s + getCartItemTotal(c), 0);
+    return cart.reduce((s, c) => s + getCartItemTotal(c), 0) + getRcpDelivAmt();
   }
 
   function updateRcpCalc() {
@@ -1867,7 +1886,7 @@
     });
 
     // +998 __-___-__-__ mask for phone inputs (max 9 digits after +998)
-    ['shPhone', 'rcpPhoneIn', 'regPhone', 'setShopPhone'].forEach((id) => {
+    ['shPhone', 'rcpPhoneIn', 'regPhone', 'setShopPhone', 'ordPhone'].forEach((id) => {
       if ($(id)) {
         $(id).addEventListener('input', (e) => {
           e.target.value = formatUzPhone(e.target.value);
@@ -2826,10 +2845,13 @@
     }
 
     $('shOpenReceipt').addEventListener('click', () => {
+      pendingOrderCheckout = null;
+      if ($('rcpDelivWrap')) $('rcpDelivWrap').hidden = false;
+      if ($('rcpDelivChk')) $('rcpDelivChk').checked = false;
+      if ($('rcpDelivBox')) $('rcpDelivBox').hidden = true;
+      if ($('rcpDelivAmt')) $('rcpDelivAmt').value = '';
       const tot = getRawCartTotal();
-      $('rcpPaper').innerHTML = getReceiptHeaderHtml() + `<hr class="rcp-hr"/>` +
-        cart.map((c) => `<div class="rcp-r"><span>${escapeHtml(c.name)} (${c.qty} ${escapeHtml(c.unit || '')})</span><strong>${formatMoney(getCartItemTotal(c))}</strong></div>`).join('') +
-        `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(tot)}</span></div>`;
+      renderCartRcpPaper();
       $('rcpDiscPct').value = '';
       $('rcpFinalIn').value = tot;
       $('rcpPaidIn').value = $('shPayMethod').value === 'debt' ? 0 : tot;
@@ -2838,6 +2860,21 @@
       updateRcpCalc();
       $('rcpModal').hidden = false;
     });
+    if ($('rcpDelivChk')) {
+      $('rcpDelivChk').addEventListener('change', (e) => {
+        if ($('rcpDelivBox')) $('rcpDelivBox').hidden = !e.target.checked;
+        if (!e.target.checked && $('rcpDelivAmt')) $('rcpDelivAmt').value = '';
+        renderCartRcpPaper();
+        syncRcpFromPct();
+      });
+    }
+    if ($('rcpDelivAmt')) {
+      $('rcpDelivAmt').addEventListener('input', () => {
+        renderCartRcpPaper();
+        syncRcpFromPct();
+      });
+      $('rcpDelivAmt').addEventListener('focusin', (e) => { try { e.target.select(); } catch {} });
+    }
     $('rcpDiscPct').addEventListener('input', syncRcpFromPct);
     $('rcpFinalIn').addEventListener('input', syncRcpFromFinal);
     $('rcpPaidIn').addEventListener('input', updateRcpCalc);
@@ -2945,6 +2982,7 @@
           return;
         }
 
+        const cartDelivAmt = getRcpDelivAmt();
         const cartSnapshot = cart.slice();
         cart = [];
         $('shOpenReceipt').disabled = true;
@@ -2952,18 +2990,19 @@
         const rcpNo = uid('rcp');
         const nowISO = new Date().toISOString();
         const dateStr = todayISO();
-        const summary = cartSnapshot.map((c) => `${c.name} (${c.qty})`).join(', ');
+        const summary = cartSnapshot.map((c) => `${c.name} (${c.qty})`).join(', ') + (cartDelivAmt > 0 ? `, Yetkazib berish (${formatMoney(cartDelivAmt)})` : '');
         const discNote = discAmt > 0 ? `Chegirma: ${discPct}% (−${formatMoney(discAmt)})` : '';
 
         // Build income rows, stock updates, and optional debt row
         let remainingFinal = finalTotal;
         const incomeRows = [];
         const stockUpdates = [];
+        const totalLines = cartSnapshot.length + (cartDelivAmt > 0 ? 1 : 0);
         for (let i = 0; i < cartSnapshot.length; i++) {
           const c = cartSnapshot[i];
           const lineRaw = getCartItemTotal(c);
           let lineTotal;
-          if (i === cartSnapshot.length - 1) {
+          if (i === totalLines - 1) {
             lineTotal = Math.max(0, remainingFinal);
           } else {
             lineTotal = rawTotal > 0 ? Math.round((lineRaw / rawTotal) * finalTotal) : 0;
@@ -2980,6 +3019,16 @@
             paid_amount: i === 0 ? paid : 0, debt_amount: i === 0 ? debt : 0,
             method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
             date: dateStr, sold_at: nowISO, customer, phone, note: i === 0 ? discNote : '',
+            seller_id: session.user.id, seller_name: session.user.name,
+          });
+        }
+        if (cartDelivAmt > 0) {
+          incomeRows.push({
+            id: uid('inc'), shop_id: session.shop.id, receipt_no: rcpNo, product_id: null,
+            product_name: 'Yetkazib berish', unit: 'xizmat', qty: 1, price: cartDelivAmt, total: Math.max(0, remainingFinal),
+            paid_amount: cartSnapshot.length === 0 ? paid : 0, debt_amount: cartSnapshot.length === 0 ? debt : 0,
+            method: debt > 0 && paid === 0 ? 'debt' : $('shPayMethod').value,
+            date: dateStr, sold_at: nowISO, customer, phone, note: cartSnapshot.length === 0 ? discNote : '',
             seller_id: session.user.id, seller_name: session.user.name,
           });
         }
