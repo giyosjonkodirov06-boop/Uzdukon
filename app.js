@@ -164,7 +164,7 @@
     new: 'YANGI',
     progress: 'JARAYONDA',
     ready: 'TAYYOR',
-    done: 'YETKAZIB BERILDI',
+    done: 'YETKAZIB BERILGAN',
     cancelled: 'BEKOR QILINDI',
   };
 
@@ -203,8 +203,9 @@
       if (areaSum > 0) metaParts.push(`${areaSum.toFixed(2)} m²`);
       if (kgSum > 0) metaParts.push(`${kgSum.toFixed(2)} kg`);
       if (!metaParts.length) metaParts.push(`${items.length} ta band`);
+      const isLocked = st === 'done';
       return `
-        <article class="ord-card ${st === 'cancelled' ? 'is-cancelled' : (st === 'done' ? 'is-done' : '')}">
+        <article class="ord-card ${st === 'cancelled' ? 'is-cancelled' : (isLocked ? 'is-done' : '')}">
           <div class="ord-watermark ${escapeHtml(st)}">${escapeHtml(wmTxt)}</div>
           <div class="ord-card-head">
             <div>
@@ -217,7 +218,7 @@
               </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:17px;font-weight:900;color:${st === 'done' ? '#fbbf24' : 'var(--income-l)'};">${formatMoney(fin)}</div>
+              <div style="font-size:17px;font-weight:900;color:${isLocked ? '#fbbf24' : 'var(--income-l)'};">${formatMoney(fin)}</div>
               ${disc > 0 ? `<div class="muted" style="font-size:11.5px;">Chegirma: −${formatMoney(disc)} (Asl: ${formatMoney(subTot)})</div>` : ''}
             </div>
           </div>
@@ -234,14 +235,17 @@
           <div class="ord-card-foot" style="flex-direction:column;align-items:stretch;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
               <span class="muted" style="font-size:12.5px;font-weight:700;">Jami: <strong style="color:var(--text);">${metaParts.join(' · ')}</strong></span>
-              <button type="button" class="btn btn-outline btn-sm" data-ord-edit="${escapeHtml(o.id)}">✏️ Tahrirlash</button>
+              <button type="button" class="btn btn-outline btn-sm" data-ord-edit="${escapeHtml(o.id)}" ${isLocked ? 'disabled' : ''}>${isLocked ? '🔒 Qulflangan' : '✏️ Tahrirlash'}</button>
             </div>
-            <div class="ord-3d-row">
-              <button type="button" class="ord-3d-btn new ${st === 'new' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="new">🟡 Yangi</button>
-              <button type="button" class="ord-3d-btn progress ${st === 'progress' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="progress">🔵 Jarayonda</button>
-              <button type="button" class="ord-3d-btn ready ${st === 'ready' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="ready">🟢 Tayyor</button>
-              <button type="button" class="ord-3d-btn done ${st === 'done' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="done">✅ Yetkazib berildi</button>
-              <button type="button" class="ord-3d-btn cancelled ${st === 'cancelled' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="cancelled">❌ Bekor qilish</button>
+            <div class="ord-actions-split">
+              <div class="ord-3d-row">
+                <button type="button" class="ord-3d-btn new ${st === 'new' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="new" ${isLocked ? 'disabled' : ''}>🟡 Yangi</button>
+                <button type="button" class="ord-3d-btn progress ${st === 'progress' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="progress" ${isLocked ? 'disabled' : ''}>🔵 Jarayonda</button>
+                <button type="button" class="ord-3d-btn ready ${st === 'ready' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="ready" ${isLocked ? 'disabled' : ''}>🟢 Tayyor</button>
+                <button type="button" class="ord-3d-btn done ${st === 'done' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="done" ${isLocked ? 'disabled' : ''}>✅ Yetkazib berildi</button>
+                <button type="button" class="ord-3d-btn cancelled ${st === 'cancelled' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="cancelled" ${isLocked ? 'disabled' : ''}>❌ Bekor qilish</button>
+              </div>
+              ${isLocked ? `<button type="button" class="ord-3d-btn cancelled ord-3d-revert-btn" data-ord-revert="${escapeHtml(o.id)}">↩️ Bekor qilish</button>` : ''}
             </div>
           </div>
         </article>`;
@@ -2795,6 +2799,7 @@
             saveShopCache();
           }
 
+          ordSnap.prev_status = ordSnap.status && ordSnap.status !== 'done' ? ordSnap.status : 'ready';
           ordSnap.status = 'done';
           ordSnap.delivered_date = dateStr;
           ordSnap.receipt_no = rcpNo;
@@ -3124,10 +3129,42 @@
     }
     if ($('shOrdersList')) {
       $('shOrdersList').addEventListener('click', async (e) => {
+        const revBtn = e.target.closest('[data-ord-revert]');
+        if (revBtn) {
+          const id = revBtn.dataset.ordRevert;
+          const o = (shopData.orders || []).find((i) => i.id === id);
+          if (!o || o.status !== 'done') return;
+          const ok = typeof askIconConfirm === 'function' ? await askIconConfirm() : true;
+          if (!ok) return;
+          const rcpNo = o.receipt_no || '';
+          const prevSt = o.prev_status && o.prev_status !== 'done' ? o.prev_status : 'ready';
+          // Remove this delivered order from income & debts so it disappears from reports immediately
+          if (rcpNo) {
+            shopData.income = shopData.income.filter((r) => r.receipt_no !== rcpNo);
+            shopData.debts = shopData.debts.filter((d) => d.receipt_no !== rcpNo);
+            try { await sbFetch(`saas_income?receipt_no=eq.${encodeURIComponent(rcpNo)}`, { method: 'DELETE' }); } catch {}
+            try { await sbFetch(`saas_debts?receipt_no=eq.${encodeURIComponent(rcpNo)}`, { method: 'DELETE' }); } catch {}
+          }
+          o.status = prevSt;
+          o.delivered_date = '';
+          o.receipt_no = '';
+          saveOrdersLocal(shopData.orders);
+          try {
+            await sbFetch(`saas_orders?id=eq.${encodeURIComponent(id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: prevSt }),
+            });
+          } catch {}
+          updateOrderBadge();
+          saveShopCache();
+          toast('To‘lov bekor qilindi — buyurtma oldingi holatiga qaytdi!');
+          await loadShopData();
+          return;
+        }
         const editBtn = e.target.closest('[data-ord-edit]');
         if (editBtn) {
           const o = (shopData.orders || []).find((i) => i.id === editBtn.dataset.ordEdit);
-          if (o) openOrderModal(o);
+          if (o && o.status !== 'done') openOrderModal(o);
           return;
         }
         const stBtn = e.target.closest('[data-ord-status]');
@@ -3135,7 +3172,7 @@
           const id = stBtn.dataset.ordStatus;
           const nextSt = stBtn.dataset.st;
           const o = (shopData.orders || []).find((i) => i.id === id);
-          if (!o || o.status === nextSt) return;
+          if (!o || o.status === 'done' || o.status === nextSt) return;
           const ok = typeof askIconConfirm === 'function' ? await askIconConfirm() : true;
           if (!ok) return;
           if (nextSt === 'done') {

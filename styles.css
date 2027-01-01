@@ -1217,3 +1217,22 @@ button, input, select { font-family: inherit; color: inherit; }
 .ord-gold-chk-btn:hover {
   filter: brightness(1.18);
 }
+
+/* ===== Delivered Lock & Right-Side Revert Payment Button ===== */
+.ord-actions-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ord-3d-btn:disabled {
+  opacity: 0.42;
+  filter: grayscale(0.45);
+  cursor: not-allowed;
+  transform: none !important;
+}
+.ord-3d-revert-btn {
+  min-width: 195px;
+  margin-left: auto;
+}
