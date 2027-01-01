@@ -381,7 +381,7 @@
             <div class="card-head" style="flex-wrap:wrap;gap:10px;">
               <div>
                 <h2>📋 Buyurtmalar</h2>
-                <div class="muted" id="ordSummarySub" style="font-size:12.5px;margin-top:2px;">Dona, o‘lcham (m/sm) va yuza (m²) bo‘yicha buyurtmalar</div>
+                <div class="muted" id="ordSummarySub" style="font-size:12.5px;margin-top:2px;">Dona, o‘lcham (m/sm), yuza (m²) va kg bo‘yicha buyurtmalar</div>
               </div>
               <button type="button" class="btn btn-primary" id="openOrderModalBtn">+ Buyurtma yaratish</button>
             </div>
@@ -391,7 +391,8 @@
                 <button type="button" class="btn btn-outline btn-sm" data-ofilt="new">Yangi</button>
                 <button type="button" class="btn btn-outline btn-sm" data-ofilt="progress">Jarayonda</button>
                 <button type="button" class="btn btn-outline btn-sm" data-ofilt="ready">Tayyor</button>
-                <button type="button" class="btn btn-outline btn-sm" data-ofilt="done">Topshirildi</button>
+                <button type="button" class="btn btn-outline btn-sm" data-ofilt="done">Yetkazib berildi</button>
+                <button type="button" class="btn btn-outline btn-sm" data-ofilt="cancelled">Bekor qilingan</button>
               </div>
               <input type="search" id="ordSearchIn" class="input" placeholder="🔍 Egasi / telefon..." style="width:200px;padding:6px 10px;font-size:12.5px;" />
             </div>
@@ -507,6 +508,18 @@
             <div class="kpi gold" id="rProfCard"><span>Sof foyda</span><strong id="rProf">0 so‘m</strong></div>
             <div class="kpi red"><span id="rDebtLbl">Ochiq nasiya</span><strong id="rDebt">0 so‘m</strong></div>
           </div>
+          <article class="card ord-gold-report-card" id="rOrdersGoldCard">
+            <div class="card-head" style="flex-wrap:wrap;gap:8px;">
+              <h2>🏆 Yetkazib berilgan buyurtmalar</h2>
+              <strong id="rOrdDelivSum" class="ord-gold-sum">0 so‘m</strong>
+            </div>
+            <div class="table-wrap">
+              <table class="tbl ord-gold-tbl">
+                <thead><tr><th>Sana</th><th>Buyurtma egasi</th><th>Telefon</th><th>Tarkibi</th><th>Yuza / kg</th><th>Chegirma</th><th>Jami summa</th></tr></thead>
+                <tbody id="rOrdDelivBody"></tbody>
+              </table>
+            </div>
+          </article>
           <article class="card" id="rExpDetailCard">
             <div class="card-head" style="flex-wrap:wrap;gap:8px;">
               <h2>🚚 Chiqim hisoboti (yetkazib berish alohida)</h2>
@@ -850,49 +863,54 @@
   <div class="modal-bg" id="orderModal" hidden>
     <div class="modal order-modal">
       <div class="modal-head"><h3 id="ordModalTitle">📋 Buyurtma yaratish</h3><button type="button" class="icon-close" data-close="orderModal">×</button></div>
-      <form id="ordForm" class="form-stack">
-        <input type="hidden" id="ordId" />
-        <div class="form-row">
-          <label class="field"><span>Buyurtma egasi</span><input type="text" id="ordCustomer" class="input" placeholder="Mijoz ismi" required /></label>
-          <label class="field"><span>Telefon raqami</span><input type="tel" id="ordPhone" class="input" placeholder="+998 __-___-__-__" maxlength="17" required /></label>
-        </div>
-        <div class="form-row">
-          <label class="field">
-            <span>Holati</span>
-            <select id="ordStatus" class="input">
-              <option value="new">🟡 Yangi</option>
-              <option value="progress">🔵 Jarayonda</option>
-              <option value="ready">🟢 Tayyor</option>
-              <option value="done">✅ Topshirildi</option>
-            </select>
-          </label>
-          <label class="field"><span>Izoh</span><input type="text" id="ordNote" class="input" placeholder="Ixtiyoriy izoh..." /></label>
-        </div>
-
-        <div class="ord-items-head">
-          <strong>Buyurtma tarkibi</strong>
-          <button type="button" class="btn btn-primary btn-sm" id="ordAddItemBtn">+ Yana qo‘shish</button>
-        </div>
-        <div id="ordItemsList" class="ord-items-list"></div>
-
-        <div class="ord-totals-box">
-          <div class="ord-tot-row"><span>Jami yuza:</span><strong id="ordTotalArea">0.00 m²</strong></div>
-          <div class="ord-tot-row"><span>Jami summa:</span><strong id="ordSubTotal">0 so‘m</strong></div>
-          <div class="form-row" style="margin-top:4px;">
-            <label class="field">
-              <span>Chegirma (so‘m)</span>
-              <input type="number" id="ordDiscount" class="input" min="0" step="any" value="0" style="text-align:right;font-weight:800;" />
-            </label>
-            <label class="field">
-              <span>Oladigan summa (so‘m)</span>
-              <input type="number" id="ordFinalSum" class="input" min="0" step="any" value="0" style="text-align:right;font-weight:900;color:var(--gold);" />
-            </label>
+      <form id="ordForm" class="ord-modal-form">
+        <div class="ord-modal-body">
+          <input type="hidden" id="ordId" />
+          <div class="form-row">
+            <label class="field"><span>Buyurtma egasi</span><input type="text" id="ordCustomer" class="input" placeholder="Mijoz ismi" required /></label>
+            <label class="field"><span>Telefon raqami</span><input type="tel" id="ordPhone" class="input" placeholder="+998 __-___-__-__" maxlength="17" required /></label>
           </div>
+          <div class="form-row">
+            <label class="field">
+              <span>Holati</span>
+              <select id="ordStatus" class="input">
+                <option value="new">🟡 Yangi</option>
+                <option value="progress">🔵 Jarayonda</option>
+                <option value="ready">🟢 Tayyor</option>
+                <option value="done">✅ Yetkazib berildi</option>
+                <option value="cancelled">❌ Bekor qilingan</option>
+              </select>
+            </label>
+            <label class="field"><span>Izoh</span><input type="text" id="ordNote" class="input" placeholder="Ixtiyoriy izoh..." /></label>
+          </div>
+
+          <div class="ord-items-head">
+            <strong>Buyurtma tarkibi</strong>
+            <button type="button" class="btn btn-primary btn-sm" id="ordAddItemBtn">+ Yana qo‘shish</button>
+          </div>
+          <div id="ordItemsList" class="ord-items-list"></div>
         </div>
 
-        <div class="form-row">
-          <button type="button" class="btn btn-outline" data-close="orderModal">Bekor</button>
-          <button type="submit" class="btn btn-income">💾 Saqlash</button>
+        <div class="ord-modal-foot">
+          <div class="ord-totals-box">
+            <div class="ord-tot-row"><span>Jami yuza / og‘irlik:</span><strong id="ordTotalArea">0.00 m²</strong></div>
+            <div class="ord-tot-row"><span>Jami summa:</span><strong id="ordSubTotal">0 so‘m</strong></div>
+            <div class="form-row" style="margin-top:4px;">
+              <label class="field">
+                <span>Chegirma (so‘m)</span>
+                <input type="number" id="ordDiscount" class="input" min="0" step="any" value="0" style="text-align:right;font-weight:800;" />
+              </label>
+              <label class="field">
+                <span>Oladigan summa (so‘m)</span>
+                <input type="number" id="ordFinalSum" class="input" min="0" step="any" value="0" style="text-align:right;font-weight:900;color:var(--gold);" />
+              </label>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <button type="button" class="btn btn-outline" data-close="orderModal">Bekor</button>
+            <button type="submit" class="btn btn-income">💾 Saqlash</button>
+          </div>
         </div>
       </form>
     </div>
@@ -1020,13 +1038,13 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="./config.js?v=20270101_1"></script>
-  <script src="./api.js?v=20270101_1"></script>
-  <script src="./app.js?v=20270101_1"></script>
+  <script src="./config.js?v=20270101_2"></script>
+  <script src="./api.js?v=20270101_2"></script>
+  <script src="./app.js?v=20270101_2"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20270101_1').catch(function () {});
+        navigator.serviceWorker.register('./sw.js?v=20270101_2').catch(function () {});
       });
     }
   </script>

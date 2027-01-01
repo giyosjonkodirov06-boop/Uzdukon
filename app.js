@@ -84,22 +84,27 @@
 
   function makeOrderItem(type = 'area') {
     if (type === 'unit') return { type: 'unit', name: '', qty: 1, price: 0 };
+    if (type === 'kg') return { type: 'kg', name: '', kg: 1, price: 0 };
     if (type === 'length') return { type: 'length', name: '', len: 1, unit: 'm', qty: 1, price: 0 };
-    return { type: 'area', name: '', w: 50, h: 60, unit: 'sm', qty: 1, price: 0 };
+    return { type: 'area', name: '', w: 50, h: 60, unit: 'sm', qty: 1, price: 0, unitPrice: 0 };
   }
 
   function calcOrderItem(it) {
     const qty = Math.max(0, Number(it.qty) || 0);
     const price = Math.max(0, Number(it.price) || 0);
     if (it.type === 'unit') {
-      return { area: 0, lengthM: 0, total: Math.round(qty * price), desc: `${qty} dona × ${formatMoney(price)}` };
+      return { area: 0, areaOne: 0, kg: 0, lengthM: 0, total: Math.round(qty * price), desc: `${qty} dona × ${formatMoney(price)}` };
+    }
+    if (it.type === 'kg') {
+      const kg = Math.max(0, Number(it.kg) || 0);
+      return { area: 0, areaOne: 0, kg, lengthM: 0, total: Math.round(kg * price), desc: `${kg} kg × ${formatMoney(price)}` };
     }
     if (it.type === 'length') {
       const len = Math.max(0, Number(it.len) || 0);
       const u = it.unit === 'sm' ? 'sm' : 'm';
       const lenM = u === 'sm' ? len / 100 : len;
       const totLenM = lenM * qty;
-      return { area: 0, lengthM: totLenM, total: Math.round(totLenM * price), desc: `${len} ${u} × ${qty} ta (${totLenM.toFixed(2)} m)` };
+      return { area: 0, areaOne: 0, kg: 0, lengthM: totLenM, total: Math.round(totLenM * price), desc: `${len} ${u} × ${qty} ta (${totLenM.toFixed(2)} m)` };
     }
     // area (yuza): e.g. 50x60 sm × 7 ta => 2.10 m²
     const w = Math.max(0, Number(it.w) || 0);
@@ -108,13 +113,13 @@
     const div = u === 'm' ? 1 : 100;
     const areaOne = (w / div) * (h / div);
     const area = areaOne * qty;
-    return { area, lengthM: 0, total: Math.round(area * price), desc: `${w}×${h} ${u} × ${qty} ta = ${area.toFixed(2)} m²` };
+    return { area, areaOne, kg: 0, lengthM: 0, total: Math.round(area * price), desc: `${w}×${h} ${u} × ${qty} ta = ${area.toFixed(2)} m²` };
   }
 
   function updateOrderBadge() {
     const badge = $('shOrderBadge');
     if (!badge) return;
-    const openCnt = (shopData.orders || []).filter((o) => o.status !== 'done').length;
+    const openCnt = (shopData.orders || []).filter((o) => o.status !== 'done' && o.status !== 'cancelled').length;
     badge.textContent = String(openCnt);
     badge.hidden = openCnt === 0;
   }
@@ -123,7 +128,16 @@
     new: '🟡 Yangi',
     progress: '🔵 Jarayonda',
     ready: '🟢 Tayyor',
-    done: '✅ Topshirildi',
+    done: '✅ Yetkazib berildi',
+    cancelled: '❌ Bekor qilingan',
+  };
+
+  const ORD_WATERMARK = {
+    new: 'YANGI',
+    progress: 'JARAYONDA',
+    ready: 'TAYYOR',
+    done: 'YETKAZIB BERILDI',
+    cancelled: 'BEKOR QILINDI',
   };
 
   function renderOrdersView() {
@@ -141,7 +155,7 @@
       return true;
     });
     if ($('ordSummarySub')) {
-      const openSum = all.filter((o) => o.status !== 'done').reduce((s, o) => s + Number(o.final_total || 0), 0);
+      const openSum = all.filter((o) => o.status !== 'done' && o.status !== 'cancelled').reduce((s, o) => s + Number(o.final_total || 0), 0);
       $('ordSummarySub').textContent = `Jami ${all.length} ta buyurtma · Faol summa: ${formatMoney(openSum)}`;
     }
     if (!filtered.length) {
@@ -151,12 +165,19 @@
     listEl.innerHTML = filtered.map((o) => {
       const items = Array.isArray(o.items) ? o.items : [];
       const st = o.status || 'new';
+      const wmTxt = ORD_WATERMARK[st] || 'YANGI';
       const areaSum = Number(o.total_area || 0);
+      const kgSum = items.reduce((s, it) => s + (it.type === 'kg' ? (Number(it.kg) || 0) : 0), 0);
       const subTot = Number(o.subtotal || 0);
       const disc = Number(o.discount || 0);
       const fin = Number(o.final_total || 0);
+      const metaParts = [];
+      if (areaSum > 0) metaParts.push(`${areaSum.toFixed(2)} m²`);
+      if (kgSum > 0) metaParts.push(`${kgSum.toFixed(2)} kg`);
+      if (!metaParts.length) metaParts.push(`${items.length} ta band`);
       return `
-        <article class="ord-card">
+        <article class="ord-card ${st === 'cancelled' ? 'is-cancelled' : (st === 'done' ? 'is-done' : '')}">
+          <div class="ord-watermark ${escapeHtml(st)}">${escapeHtml(wmTxt)}</div>
           <div class="ord-card-head">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -168,25 +189,31 @@
               </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:17px;font-weight:900;color:var(--income-l);">${formatMoney(fin)}</div>
+              <div style="font-size:17px;font-weight:900;color:${st === 'done' ? '#fbbf24' : 'var(--income-l)'};">${formatMoney(fin)}</div>
               ${disc > 0 ? `<div class="muted" style="font-size:11.5px;">Chegirma: −${formatMoney(disc)} (Asl: ${formatMoney(subTot)})</div>` : ''}
             </div>
           </div>
           <div class="ord-card-lines">
             ${items.map((it) => {
               const c = calcOrderItem(it);
-              const tIco = it.type === 'unit' ? '📦' : (it.type === 'length' ? '📏' : '📐');
+              const tIco = it.type === 'unit' ? '📦' : (it.type === 'kg' ? '⚖️' : (it.type === 'length' ? '📏' : '📐'));
               return `<div class="ord-line">
                 <span>${tIco} <strong>${escapeHtml(it.name || 'Mahsulot')}</strong> — <span class="muted">${escapeHtml(c.desc)}</span></span>
                 <strong>${formatMoney(c.total)}</strong>
               </div>`;
             }).join('')}
           </div>
-          <div class="ord-card-foot">
-            <span class="muted" style="font-size:12.5px;font-weight:700;">${areaSum > 0 ? `Jami yuza: <strong style="color:var(--text);">${areaSum.toFixed(2)} m²</strong>` : `${items.length} ta band`}</span>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <div class="ord-card-foot" style="flex-direction:column;align-items:stretch;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="muted" style="font-size:12.5px;font-weight:700;">Jami: <strong style="color:var(--text);">${metaParts.join(' · ')}</strong></span>
               <button type="button" class="btn btn-outline btn-sm" data-ord-edit="${escapeHtml(o.id)}">✏️ Tahrirlash</button>
-              <button type="button" class="btn btn-danger btn-sm" data-ord-del="${escapeHtml(o.id)}">🗑 O‘chirish</button>
+            </div>
+            <div class="ord-3d-row">
+              <button type="button" class="ord-3d-btn new ${st === 'new' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="new">🟡 Yangi</button>
+              <button type="button" class="ord-3d-btn progress ${st === 'progress' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="progress">🔵 Jarayonda</button>
+              <button type="button" class="ord-3d-btn ready ${st === 'ready' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="ready">🟢 Tayyor</button>
+              <button type="button" class="ord-3d-btn done ${st === 'done' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="done">✅ Yetkazib berildi</button>
+              <button type="button" class="ord-3d-btn cancelled ${st === 'cancelled' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="cancelled">❌ Bekor qilish</button>
             </div>
           </div>
         </article>`;
@@ -205,6 +232,11 @@
           <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Profil, burchak..." required /></label>
           <label class="field"><span>Soni (dona)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="0.01" step="any" value="${it.qty}" /></label>
           <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+      } else if (it.type === 'kg') {
+        fieldsHtml = `
+          <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Temir, sement..." required /></label>
+          <label class="field"><span>Og‘irligi (kg)</span><input type="number" class="input" data-oi="${i}" data-ok="kg" min="0.01" step="any" value="${it.kg ?? 1}" /></label>
+          <label class="field"><span>Narxi (1 kg)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
       } else if (it.type === 'length') {
         fieldsHtml = `
           <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Plintus, kabel..." required /></label>
@@ -213,12 +245,14 @@
           <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" value="${it.qty}" /></label>
           <label class="field"><span>Narxi (1 m)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
       } else {
+        const up = it.unitPrice !== undefined ? it.unitPrice : Math.round((Number(it.price) || 0) * c.areaOne);
         fieldsHtml = `
           <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Patalok" required /></label>
           <label class="field"><span>Eni</span><input type="number" class="input" data-oi="${i}" data-ok="w" min="0.01" step="any" value="${it.w}" /></label>
           <label class="field"><span>Bo‘yi</span><input type="number" class="input" data-oi="${i}" data-ok="h" min="0.01" step="any" value="${it.h}" /></label>
           <label class="field"><span>Birlik</span><select class="input" data-oi="${i}" data-ok="unit"><option value="sm" ${it.unit === 'sm' ? 'selected' : ''}>sm</option><option value="m" ${it.unit === 'm' ? 'selected' : ''}>m</option></select></label>
           <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" value="${it.qty}" /></label>
+          <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="unitPrice" min="0" step="any" value="${up}" /></label>
           <label class="field"><span>Narxi (1 m²)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
       }
       return `
@@ -228,6 +262,7 @@
               <button type="button" class="ord-type-btn ${it.type === 'unit' ? 'active' : ''}" data-oi-type="${i}" data-type="unit">Dona</button>
               <button type="button" class="ord-type-btn ${it.type === 'length' ? 'active' : ''}" data-oi-type="${i}" data-type="length">O‘lcham (m/sm)</button>
               <button type="button" class="ord-type-btn ${it.type === 'area' ? 'active' : ''}" data-oi-type="${i}" data-type="area">Yuza (m²)</button>
+              <button type="button" class="ord-type-btn ${it.type === 'kg' ? 'active' : ''}" data-oi-type="${i}" data-type="kg">Kg</button>
             </div>
             ${ordDraftItems.length > 1 ? `<button type="button" class="btn btn-danger btn-sm" data-oi-del="${i}" style="padding:4px 9px;">×</button>` : ''}
           </div>
@@ -247,16 +282,23 @@
     try {
       let sub = 0;
       let area = 0;
+      let kgTot = 0;
       ordDraftItems.forEach((it, i) => {
         const c = calcOrderItem(it);
         sub += c.total;
         area += c.area;
+        kgTot += c.kg;
         const dEl = $(`ordItemDesc_${i}`);
         const tEl = $(`ordItemTot_${i}`);
         if (dEl) dEl.textContent = c.desc;
         if (tEl) tEl.textContent = formatMoney(c.total);
       });
-      if ($('ordTotalArea')) $('ordTotalArea').textContent = `${area.toFixed(2)} m²`;
+      if ($('ordTotalArea')) {
+        const parts = [];
+        if (area > 0 || kgTot === 0) parts.push(`${area.toFixed(2)} m²`);
+        if (kgTot > 0) parts.push(`${kgTot.toFixed(2)} kg`);
+        $('ordTotalArea').textContent = parts.join(' · ');
+      }
       if ($('ordSubTotal')) $('ordSubTotal').textContent = formatMoney(sub);
 
       const discIn = $('ordDiscount');
@@ -1215,7 +1257,13 @@
             return isMySale || iSettled;
           });
       const activeGroups = groups.filter((g) => g.method !== 'returned');
-      const tInc = activeGroups.reduce((s, g) => s + Number(g.total || 0), 0);
+      const deliveredOrders = (shopData.orders || []).filter((o) => {
+        if (o.status !== 'done') return false;
+        const dStr = o.delivered_date || o.date || '';
+        return inRange(dStr);
+      });
+      const tOrdDeliv = deliveredOrders.reduce((s, o) => s + Number(o.final_total || 0), 0);
+      const tInc = activeGroups.reduce((s, g) => s + Number(g.total || 0), 0) + tOrdDeliv;
       const rangeExpenses = shopData.expenses.filter((x) => inRange(x.date));
       const tExpGoods = rangeExpenses.reduce((s, x) => s + Number(x.total || 0), 0);
       const tExpDeliv = rangeExpenses.reduce((s, x) => s + parseExpDelivery(x).amount, 0);
@@ -1232,6 +1280,30 @@
       $('rExp').textContent = formatMoney(tExp);
       $('rProf').textContent = formatMoney(tInc - tExp);
       $('rDebt').textContent = formatMoney(tDebt);
+
+      if ($('rOrdDelivBody')) {
+        if ($('rOrdDelivSum')) $('rOrdDelivSum').textContent = formatMoney(tOrdDeliv);
+        $('rOrdDelivBody').innerHTML = deliveredOrders.length
+          ? deliveredOrders.map((o) => {
+              const items = Array.isArray(o.items) ? o.items : [];
+              const summary = items.map((it) => `${it.name || 'Mahsulot'} (${it.type === 'kg' ? `${it.kg}kg` : (it.type === 'area' ? `${it.w}×${it.h}×${it.qty}` : `${it.qty}ta`)})`).join(', ');
+              const areaSum = Number(o.total_area || 0);
+              const kgSum = items.reduce((s, it) => s + (it.type === 'kg' ? (Number(it.kg) || 0) : 0), 0);
+              const mParts = [];
+              if (areaSum > 0) mParts.push(`${areaSum.toFixed(2)} m²`);
+              if (kgSum > 0) mParts.push(`${kgSum.toFixed(2)} kg`);
+              return `<tr>
+                <td>${escapeHtml(o.delivered_date || o.date || '')}</td>
+                <td><strong>${escapeHtml(o.customer || 'Mijoz')}</strong></td>
+                <td>${escapeHtml(o.phone || '—')}</td>
+                <td>${escapeHtml(summary)}</td>
+                <td>${mParts.join(' / ') || '—'}</td>
+                <td>${Number(o.discount || 0) > 0 ? `−${formatMoney(o.discount)}` : '—'}</td>
+                <td style="font-weight:900;">${formatMoney(o.final_total || 0)}</td>
+              </tr>`;
+            }).join('')
+          : '<tr><td colspan="7" style="text-align:center;padding:14px;opacity:0.75;">Bu davrda yetkazib berilgan buyurtma yo‘q</td></tr>';
+      }
 
       if (adm && $('rExpDetailBody')) {
         if ($('rExpGoodsSum')) $('rExpGoodsSum').textContent = formatMoney(tExpGoods);
@@ -2864,24 +2936,40 @@
           renderOrderDraftItems();
         }
       });
-      $('ordItemsList').addEventListener('input', (e) => {
+      // Auto-select number input on focus so typing immediately replaces existing dimension/value
+      $('ordItemsList').addEventListener('focusin', (e) => {
+        if (e.target && e.target.tagName === 'INPUT' && e.target.type === 'number') {
+          try { e.target.select(); } catch {}
+        }
+      });
+
+      const handleOrdItemInput = (e) => {
         const el = e.target.closest('[data-oi][data-ok]');
         if (!el) return;
         const idx = Number(el.dataset.oi);
         const key = el.dataset.ok;
-        if (!ordDraftItems[idx]) return;
-        ordDraftItems[idx][key] = (key === 'name' || key === 'unit') ? el.value : (Number(el.value) || 0);
+        const it = ordDraftItems[idx];
+        if (!it) return;
+        it[key] = (key === 'name' || key === 'unit') ? el.value : (Number(el.value) || 0);
+
+        // Bidirectional sync between 1 dona price (unitPrice) and 1 m² price (price) for area items
+        if (it.type === 'area') {
+          const c = calcOrderItem(it);
+          const areaOne = c.areaOne;
+          if (key === 'unitPrice') {
+            it.price = areaOne > 0 ? Math.round((Number(it.unitPrice) || 0) / areaOne) : 0;
+            const pEl = $('ordItemsList').querySelector(`[data-oi="${idx}"][data-ok="price"]`);
+            if (pEl) pEl.value = it.price;
+          } else if (key === 'price' || key === 'w' || key === 'h' || key === 'unit') {
+            it.unitPrice = Math.round((Number(it.price) || 0) * areaOne);
+            const uEl = $('ordItemsList').querySelector(`[data-oi="${idx}"][data-ok="unitPrice"]`);
+            if (uEl) uEl.value = it.unitPrice;
+          }
+        }
         updateOrderDraftTotals('calc');
-      });
-      $('ordItemsList').addEventListener('change', (e) => {
-        const el = e.target.closest('[data-oi][data-ok]');
-        if (!el) return;
-        const idx = Number(el.dataset.oi);
-        const key = el.dataset.ok;
-        if (!ordDraftItems[idx]) return;
-        ordDraftItems[idx][key] = (key === 'name' || key === 'unit') ? el.value : (Number(el.value) || 0);
-        updateOrderDraftTotals('calc');
-      });
+      };
+      $('ordItemsList').addEventListener('input', handleOrdItemInput);
+      $('ordItemsList').addEventListener('change', handleOrdItemInput);
     }
     if ($('ordDiscount')) {
       $('ordDiscount').addEventListener('input', () => updateOrderDraftTotals('disc'));
@@ -2948,17 +3036,35 @@
           if (o) openOrderModal(o);
           return;
         }
-        const delBtn = e.target.closest('[data-ord-del]');
-        if (delBtn) {
-          const id = delBtn.dataset.ordDel;
+        const stBtn = e.target.closest('[data-ord-status]');
+        if (stBtn) {
+          const id = stBtn.dataset.ordStatus;
+          const nextSt = stBtn.dataset.st;
+          const o = (shopData.orders || []).find((i) => i.id === id);
+          if (!o || o.status === nextSt) return;
           const ok = typeof askIconConfirm === 'function' ? await askIconConfirm() : true;
           if (!ok) return;
-          shopData.orders = (shopData.orders || []).filter((i) => i.id !== id);
+          o.status = nextSt;
+          if (nextSt === 'done') {
+            o.delivered_date = todayISO();
+          }
           saveOrdersLocal(shopData.orders);
-          try { await sbFetch(`saas_orders?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }); } catch {}
+          try {
+            await sbFetch(`saas_orders?id=eq.${encodeURIComponent(id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: nextSt }),
+            });
+          } catch {}
           updateOrderBadge();
           renderOrdersView();
-          toast('Buyurtma o‘chirildi');
+          if (nextSt === 'done') {
+            toast('Yetkazib berildi — hisobga qo‘shildi! 🏆');
+          } else if (nextSt === 'cancelled') {
+            toast('Buyurtma bekor qilindi (joyida hira qoldirildi)');
+          } else {
+            toast(`Holat o‘zgardi: ${ORD_STATUS_LABEL[nextSt] || nextSt}`);
+          }
+          return;
         }
       });
     }

@@ -951,3 +951,171 @@ button, input, select { font-family: inherit; color: inherit; }
 .ord-status.progress { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
 .ord-status.ready { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
 .ord-status.done { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+
+/* ===== Order Modal Fixed Bottom Summary ===== */
+.order-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 92vh;
+  overflow: hidden;
+  padding-bottom: 14px;
+}
+.ord-modal-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  gap: 10px;
+}
+.ord-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  padding-right: 4px;
+}
+.ord-modal-foot {
+  flex-shrink: 0;
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+/* ===== Order Card Watermark & Cancelled Dim ===== */
+.ord-card {
+  position: relative;
+  overflow: hidden;
+  transition: opacity 0.2s ease, filter 0.2s ease, transform 0.15s ease;
+}
+.ord-card > *:not(.ord-watermark) {
+  position: relative;
+  z-index: 1;
+}
+.ord-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 0;
+  font-size: clamp(26px, 6vw, 48px);
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transform: rotate(-11deg);
+  opacity: 0.10;
+  user-select: none;
+  text-align: center;
+}
+.ord-watermark.new { color: #fbbf24; }
+.ord-watermark.progress { color: #60a5fa; }
+.ord-watermark.ready { color: #4ade80; }
+.ord-watermark.done { color: #f59e0b; opacity: 0.16; }
+.ord-watermark.cancelled { color: #ef4444; opacity: 0.22; }
+
+.ord-card.is-cancelled {
+  opacity: 0.54;
+  filter: grayscale(0.5);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.ord-card.is-done {
+  border-color: rgba(245, 158, 11, 0.55);
+  box-shadow: 0 8px 22px rgba(245, 158, 11, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.ord-status.cancelled { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+
+/* ===== 3D Status Action Buttons ===== */
+.ord-3d-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ord-3d-btn {
+  border: 0;
+  border-radius: 12px;
+  padding: 8px 13px;
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #fff;
+  cursor: pointer;
+  letter-spacing: 0.01em;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.ord-3d-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+.ord-3d-btn:active {
+  transform: translateY(2px);
+}
+.ord-3d-btn.new {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  box-shadow: 0 4px 0 #92400e, 0 6px 14px rgba(217, 119, 6, 0.3);
+}
+.ord-3d-btn.progress {
+  background: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
+  box-shadow: 0 4px 0 #1e3a8a, 0 0 0 0 rgba(59, 130, 246, 0.3);
+}
+.ord-3d-btn.ready {
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+  box-shadow: 0 4px 0 #14532d, 0 6px 14px rgba(22, 163, 74, 0.3);
+}
+.ord-3d-btn.done {
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 65%, #b45309 100%);
+  color: #1f1600;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: 0 4px 0 #78350f, 0 6px 16px rgba(245, 158, 11, 0.42);
+}
+.ord-3d-btn.cancelled {
+  background: linear-gradient(180deg, #f87171 0%, #dc2626 100%);
+  box-shadow: 0 4px 0 #7f1d1d, 0 6px 14px rgba(220, 38, 38, 0.3);
+}
+.ord-3d-btn.is-active {
+  outline: 2.5px solid #ffffff;
+  outline-offset: 2px;
+  transform: translateY(-1px);
+}
+
+/* ===== 3D Gold Delivered Orders Report Card ===== */
+.ord-gold-report-card {
+  background: linear-gradient(145deg, #fff3b0 0%, #f5c542 40%, #d4940e 100%) !important;
+  color: #261a00 !important;
+  border: 2px solid #ffe680 !important;
+  border-radius: 18px !important;
+  box-shadow:
+    0 8px 0 #8a5a00,
+    0 14px 28px rgba(212, 148, 14, 0.45),
+    inset 0 2px 0 rgba(255, 255, 255, 0.72) !important;
+}
+.ord-gold-report-card h2 {
+  color: #2b1d00 !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.ord-gold-sum {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #3b2800 0%, #1c1200 100%);
+  color: #fde047;
+  font-size: 16px;
+  font-weight: 900;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 230, 128, 0.35);
+}
+.ord-gold-tbl th {
+  color: #3d2900 !important;
+  border-bottom-color: rgba(59, 40, 0, 0.25) !important;
+}
+.ord-gold-tbl td {
+  color: #241800 !important;
+  border-bottom-color: rgba(59, 40, 0, 0.16) !important;
+  font-weight: 700;
+}
+.ord-gold-tbl tr:hover td {
+  background: rgba(255, 255, 255, 0.22);
+}
