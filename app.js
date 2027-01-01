@@ -21,7 +21,7 @@
   let pendingTgPoll = null;
 
   // Shop isolated state
-  let shopData = { staff: [], products: [], income: [], expenses: [], debts: [] };
+  let shopData = { staff: [], products: [], income: [], expenses: [], debts: [], orders: [] };
   let cart = [];
   let activeView = 'dash';
   let searchQ = '';
@@ -35,6 +35,260 @@
   let selectedReportDay = '';
   let activeViewRcpKey = '';
   let superShops = [];
+  let orderFilter = 'all';
+  let orderSearch = '';
+  let ordDraftItems = [];
+  let ordSyncLock = false;
+
+  // Encode / decode optional delivery info inside saas_expenses.note (works with zero SQL migration)
+  function encodeExpNote(enabled, amount, car) {
+    const amt = Math.max(0, Number(amount) || 0);
+    const c = String(car || '').trim();
+    if (!enabled) return '';
+    return JSON.stringify({ delivery: true, delivery_amount: amt, delivery_car: c });
+  }
+
+  function parseExpDelivery(exp) {
+    if (!exp) return { enabled: false, amount: 0, car: '' };
+    const raw = String(exp.note || '').trim();
+    if (raw.startsWith('{')) {
+      try {
+        const obj = JSON.parse(raw);
+        if (obj && obj.delivery) {
+          return {
+            enabled: true,
+            amount: Math.max(0, Number(obj.delivery_amount) || 0),
+            car: String(obj.delivery_car || '').trim(),
+          };
+        }
+      } catch {}
+    }
+    return { enabled: false, amount: 0, car: '' };
+  }
+
+  function ordersLocalKey() {
+    return `uzdokon_saas_orders_${session?.shop?.id || 'default'}`;
+  }
+
+  function loadOrdersLocal() {
+    try {
+      const r = localStorage.getItem(ordersLocalKey());
+      const arr = r ? JSON.parse(r) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch { return []; }
+  }
+
+  function saveOrdersLocal(list) {
+    try { localStorage.setItem(ordersLocalKey(), JSON.stringify(list || [])); } catch {}
+  }
+
+  function makeOrderItem(type = 'area') {
+    if (type === 'unit') return { type: 'unit', name: '', qty: 1, price: 0 };
+    if (type === 'length') return { type: 'length', name: '', len: 1, unit: 'm', qty: 1, price: 0 };
+    return { type: 'area', name: '', w: 50, h: 60, unit: 'sm', qty: 1, price: 0 };
+  }
+
+  function calcOrderItem(it) {
+    const qty = Math.max(0, Number(it.qty) || 0);
+    const price = Math.max(0, Number(it.price) || 0);
+    if (it.type === 'unit') {
+      return { area: 0, lengthM: 0, total: Math.round(qty * price), desc: `${qty} dona × ${formatMoney(price)}` };
+    }
+    if (it.type === 'length') {
+      const len = Math.max(0, Number(it.len) || 0);
+      const u = it.unit === 'sm' ? 'sm' : 'm';
+      const lenM = u === 'sm' ? len / 100 : len;
+      const totLenM = lenM * qty;
+      return { area: 0, lengthM: totLenM, total: Math.round(totLenM * price), desc: `${len} ${u} × ${qty} ta (${totLenM.toFixed(2)} m)` };
+    }
+    // area (yuza): e.g. 50x60 sm × 7 ta => 2.10 m²
+    const w = Math.max(0, Number(it.w) || 0);
+    const h = Math.max(0, Number(it.h) || 0);
+    const u = it.unit === 'm' ? 'm' : 'sm';
+    const div = u === 'm' ? 1 : 100;
+    const areaOne = (w / div) * (h / div);
+    const area = areaOne * qty;
+    return { area, lengthM: 0, total: Math.round(area * price), desc: `${w}×${h} ${u} × ${qty} ta = ${area.toFixed(2)} m²` };
+  }
+
+  function updateOrderBadge() {
+    const badge = $('shOrderBadge');
+    if (!badge) return;
+    const openCnt = (shopData.orders || []).filter((o) => o.status !== 'done').length;
+    badge.textContent = String(openCnt);
+    badge.hidden = openCnt === 0;
+  }
+
+  const ORD_STATUS_LABEL = {
+    new: '🟡 Yangi',
+    progress: '🔵 Jarayonda',
+    ready: '🟢 Tayyor',
+    done: '✅ Topshirildi',
+  };
+
+  function renderOrdersView() {
+    const listEl = $('shOrdersList');
+    if (!listEl) return;
+    updateOrderBadge();
+    const all = Array.isArray(shopData.orders) ? shopData.orders : [];
+    const q = orderSearch.trim().toLowerCase();
+    const filtered = all.filter((o) => {
+      if (orderFilter !== 'all' && (o.status || 'new') !== orderFilter) return false;
+      if (q) {
+        const hay = `${o.customer || ''} ${o.phone || ''} ${o.note || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if ($('ordSummarySub')) {
+      const openSum = all.filter((o) => o.status !== 'done').reduce((s, o) => s + Number(o.final_total || 0), 0);
+      $('ordSummarySub').textContent = `Jami ${all.length} ta buyurtma · Faol summa: ${formatMoney(openSum)}`;
+    }
+    if (!filtered.length) {
+      listEl.innerHTML = '<article class="card" style="text-align:center;padding:28px;"><div class="muted">Hozircha buyurtmalar yo‘q. "+ Buyurtma yaratish" tugmasini bosing.</div></article>';
+      return;
+    }
+    listEl.innerHTML = filtered.map((o) => {
+      const items = Array.isArray(o.items) ? o.items : [];
+      const st = o.status || 'new';
+      const areaSum = Number(o.total_area || 0);
+      const subTot = Number(o.subtotal || 0);
+      const disc = Number(o.discount || 0);
+      const fin = Number(o.final_total || 0);
+      return `
+        <article class="ord-card">
+          <div class="ord-card-head">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong style="font-size:15.5px;">${escapeHtml(o.customer || 'Mijoz')}</strong>
+                <span class="ord-status ${escapeHtml(st)}">${ORD_STATUS_LABEL[st] || ORD_STATUS_LABEL.new}</span>
+              </div>
+              <div class="muted" style="font-size:12.5px;margin-top:3px;">
+                📞 ${escapeHtml(o.phone || '—')} · 📅 ${escapeHtml(o.date || '')}${o.note ? ` · ${escapeHtml(o.note)}` : ''}
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:17px;font-weight:900;color:var(--income-l);">${formatMoney(fin)}</div>
+              ${disc > 0 ? `<div class="muted" style="font-size:11.5px;">Chegirma: −${formatMoney(disc)} (Asl: ${formatMoney(subTot)})</div>` : ''}
+            </div>
+          </div>
+          <div class="ord-card-lines">
+            ${items.map((it) => {
+              const c = calcOrderItem(it);
+              const tIco = it.type === 'unit' ? '📦' : (it.type === 'length' ? '📏' : '📐');
+              return `<div class="ord-line">
+                <span>${tIco} <strong>${escapeHtml(it.name || 'Mahsulot')}</strong> — <span class="muted">${escapeHtml(c.desc)}</span></span>
+                <strong>${formatMoney(c.total)}</strong>
+              </div>`;
+            }).join('')}
+          </div>
+          <div class="ord-card-foot">
+            <span class="muted" style="font-size:12.5px;font-weight:700;">${areaSum > 0 ? `Jami yuza: <strong style="color:var(--text);">${areaSum.toFixed(2)} m²</strong>` : `${items.length} ta band`}</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" data-ord-edit="${escapeHtml(o.id)}">✏️ Tahrirlash</button>
+              <button type="button" class="btn btn-danger btn-sm" data-ord-del="${escapeHtml(o.id)}">🗑 O‘chirish</button>
+            </div>
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  function renderOrderDraftItems() {
+    const box = $('ordItemsList');
+    if (!box) return;
+    if (!ordDraftItems.length) ordDraftItems = [makeOrderItem('area')];
+    box.innerHTML = ordDraftItems.map((it, i) => {
+      const c = calcOrderItem(it);
+      let fieldsHtml = '';
+      if (it.type === 'unit') {
+        fieldsHtml = `
+          <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Profil, burchak..." required /></label>
+          <label class="field"><span>Soni (dona)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="0.01" step="any" value="${it.qty}" /></label>
+          <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+      } else if (it.type === 'length') {
+        fieldsHtml = `
+          <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Plintus, kabel..." required /></label>
+          <label class="field"><span>Uzunligi</span><input type="number" class="input" data-oi="${i}" data-ok="len" min="0.01" step="any" value="${it.len}" /></label>
+          <label class="field"><span>Birlik</span><select class="input" data-oi="${i}" data-ok="unit"><option value="m" ${it.unit === 'm' ? 'selected' : ''}>m</option><option value="sm" ${it.unit === 'sm' ? 'selected' : ''}>sm</option></select></label>
+          <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" value="${it.qty}" /></label>
+          <label class="field"><span>Narxi (1 m)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+      } else {
+        fieldsHtml = `
+          <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Patalok" required /></label>
+          <label class="field"><span>Eni</span><input type="number" class="input" data-oi="${i}" data-ok="w" min="0.01" step="any" value="${it.w}" /></label>
+          <label class="field"><span>Bo‘yi</span><input type="number" class="input" data-oi="${i}" data-ok="h" min="0.01" step="any" value="${it.h}" /></label>
+          <label class="field"><span>Birlik</span><select class="input" data-oi="${i}" data-ok="unit"><option value="sm" ${it.unit === 'sm' ? 'selected' : ''}>sm</option><option value="m" ${it.unit === 'm' ? 'selected' : ''}>m</option></select></label>
+          <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" value="${it.qty}" /></label>
+          <label class="field"><span>Narxi (1 m²)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+      }
+      return `
+        <div class="ord-item-card">
+          <div class="ord-item-top">
+            <div class="ord-type-tabs">
+              <button type="button" class="ord-type-btn ${it.type === 'unit' ? 'active' : ''}" data-oi-type="${i}" data-type="unit">Dona</button>
+              <button type="button" class="ord-type-btn ${it.type === 'length' ? 'active' : ''}" data-oi-type="${i}" data-type="length">O‘lcham (m/sm)</button>
+              <button type="button" class="ord-type-btn ${it.type === 'area' ? 'active' : ''}" data-oi-type="${i}" data-type="area">Yuza (m²)</button>
+            </div>
+            ${ordDraftItems.length > 1 ? `<button type="button" class="btn btn-danger btn-sm" data-oi-del="${i}" style="padding:4px 9px;">×</button>` : ''}
+          </div>
+          <div class="ord-item-fields">${fieldsHtml}</div>
+          <div class="ord-item-sub">
+            <span class="muted" id="ordItemDesc_${i}">${escapeHtml(c.desc)}</span>
+            <strong id="ordItemTot_${i}" style="color:var(--income-l);">${formatMoney(c.total)}</strong>
+          </div>
+        </div>`;
+    }).join('');
+    updateOrderDraftTotals('calc');
+  }
+
+  function updateOrderDraftTotals(source = 'calc') {
+    if (ordSyncLock) return;
+    ordSyncLock = true;
+    try {
+      let sub = 0;
+      let area = 0;
+      ordDraftItems.forEach((it, i) => {
+        const c = calcOrderItem(it);
+        sub += c.total;
+        area += c.area;
+        const dEl = $(`ordItemDesc_${i}`);
+        const tEl = $(`ordItemTot_${i}`);
+        if (dEl) dEl.textContent = c.desc;
+        if (tEl) tEl.textContent = formatMoney(c.total);
+      });
+      if ($('ordTotalArea')) $('ordTotalArea').textContent = `${area.toFixed(2)} m²`;
+      if ($('ordSubTotal')) $('ordSubTotal').textContent = formatMoney(sub);
+
+      const discIn = $('ordDiscount');
+      const finIn = $('ordFinalSum');
+      if (!discIn || !finIn) return;
+      if (source === 'final') {
+        const fin = Math.max(0, Math.min(sub, Number(finIn.value) || 0));
+        discIn.value = Math.round(Math.max(0, sub - fin));
+      } else {
+        const disc = Math.max(0, Math.min(sub, Number(discIn.value) || 0));
+        finIn.value = Math.round(Math.max(0, sub - disc));
+      }
+    } finally {
+      ordSyncLock = false;
+    }
+  }
+
+  function openOrderModal(existingOrder = null) {
+    if (!$('orderModal')) return;
+    $('ordId').value = existingOrder ? existingOrder.id : '';
+    $('ordModalTitle').textContent = existingOrder ? '✏️ Buyurtmani tahrirlash' : '📋 Buyurtma yaratish';
+    $('ordCustomer').value = existingOrder ? (existingOrder.customer || '') : '';
+    $('ordPhone').value = existingOrder ? (existingOrder.phone || '') : '';
+    $('ordStatus').value = existingOrder ? (existingOrder.status || 'new') : 'new';
+    $('ordNote').value = existingOrder ? (existingOrder.note || '') : '';
+    $('ordDiscount').value = existingOrder ? Math.round(Number(existingOrder.discount) || 0) : 0;
+    ordDraftItems = (existingOrder && Array.isArray(existingOrder.items) && existingOrder.items.length)
+      ? JSON.parse(JSON.stringify(existingOrder.items))
+      : [makeOrderItem('area')];
+    renderOrderDraftItems();
+    $('orderModal').hidden = false;
+  }
 
   function loadSession() {
     try {
@@ -545,7 +799,19 @@
         income: Array.isArray(income) ? income : [],
         expenses: Array.isArray(expenses) ? expenses : [],
         debts: Array.isArray(debts) ? debts : [],
+        orders: loadOrdersLocal(),
       };
+      // Try syncing orders from Supabase if saas_orders table exists
+      try {
+        const oRows = await sbFetch(`saas_orders?shop_id=eq.${sid}&order=created_at.desc&limit=300`);
+        if (Array.isArray(oRows)) {
+          shopData.orders = oRows;
+          saveOrdersLocal(oRows);
+        }
+      } catch {
+        // Table optional — falls back cleanly to localStorage
+      }
+      updateOrderBadge();
       // Sync shared receipt settings (logo, name, phones) across all devices
       try {
         const sRows = await sbFetch(`saas_shops?select=name,phone,low_stock_limit,receipt_cfg&id=eq.${sid}&limit=1`);
@@ -581,7 +847,7 @@
     $('shUserName').textContent = session?.user?.name || '';
     $('shUserRole').textContent = isSupInspect ? 'Super-Admin · Orqaga ↩' : `${adm ? 'Magazin egasi' : 'Sotuvchi'} · Chiqish ↪`;
 
-    ['shNavDash', 'shNavBuy', 'shNavStaff', 'shNavSettings', 'dExpCard', 'dProfCard', 'rExpCard', 'rProfCard', 'shStockAdminWrap', 'rSellerSummaryCard'].forEach((id) => {
+    ['shNavDash', 'shNavBuy', 'shNavStaff', 'shNavSettings', 'dExpCard', 'dProfCard', 'rExpCard', 'rProfCard', 'rExpDetailCard', 'shStockAdminWrap', 'rSellerSummaryCard'].forEach((id) => {
       if ($(id)) $(id).hidden = !adm;
     });
     if ($('shNavReports')) {
@@ -613,7 +879,8 @@
     const titles = {
       dash: ['Bosh sahifa', 'Bugungi savdo va ombor'],
       sell: ['Kirim (Sotuv)', 'Mahsulotlarni tanlab savatga to‘plang'],
-      buy: ['Chiqim (Xarid)', 'Sotib olingan tovar / xomashyolar'],
+      buy: ['Chiqim (Xarid)', 'Sotib olingan tovar, xomashyo va yetkazib berish'],
+      orders: ['Buyurtmalar', 'Dona, o‘lcham (m/sm) va yuza (m²) bo‘yicha buyurtmalar'],
       stock: ['Ombor', adm ? 'Mahsulot qo‘shish va ombor qoldig‘i' : 'Tayyor mahsulotlar qoldig‘i'],
       debts: ['Nasiya', 'Ochiq qarzi bor mijozlar (yechish)'],
       reports: [adm ? 'Hisobot' : 'Mening hisobotim', adm ? 'Kirim, chiqim, sof foyda va sotuvchilar' : 'O‘zingizning sotuvlaringiz va yechgan nasiyalaringiz'],
@@ -833,9 +1100,25 @@
     } else if (activeView === 'sell') {
       renderSellView();
     } else if (activeView === 'buy') {
+      let sumGoods = 0;
+      let sumDeliv = 0;
       $('shBuyBody').innerHTML = shopData.expenses.length
-        ? shopData.expenses.map((x) => `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(x.total)}</td><td>${escapeHtml(x.user_name || '—')}</td><td><button type="button" class="btn btn-outline btn-sm" data-edit-buy="${escapeHtml(x.id)}">Tahrirlash</button></td></tr>`).join('')
-        : '<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">Xaridlar yo‘q</td></tr>';
+        ? shopData.expenses.map((x) => {
+            const d = parseExpDelivery(x);
+            const gTot = Number(x.total || 0);
+            sumGoods += gTot;
+            sumDeliv += d.amount;
+            const dCell = d.enabled
+              ? `<span class="deliv-pill">🚚 ${formatMoney(d.amount)}</span>${d.car ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">🚗 ${escapeHtml(d.car)}</div>` : ''}`
+              : '<span class="muted">—</span>';
+            return `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td>${dCell}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(gTot + d.amount)}</td><td>${escapeHtml(x.user_name || '—')}</td><td><button type="button" class="btn btn-outline btn-sm" data-edit-buy="${escapeHtml(x.id)}">Tahrirlash</button></td></tr>`;
+          }).join('')
+        : '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">Xaridlar yo‘q</td></tr>';
+      if ($('buySumGoods')) $('buySumGoods').textContent = formatMoney(sumGoods);
+      if ($('buySumDeliv')) $('buySumDeliv').textContent = formatMoney(sumDeliv);
+      if ($('buySumAll')) $('buySumAll').textContent = formatMoney(sumGoods + sumDeliv);
+    } else if (activeView === 'orders') {
+      renderOrdersView();
     } else if (activeView === 'stock') {
       const lowLimit = Number(session?.shop?.low_stock_limit ?? 5);
       const cats = Array.from(new Set(shopData.products.map((p) => p.category).filter(Boolean))).sort();
@@ -933,7 +1216,10 @@
           });
       const activeGroups = groups.filter((g) => g.method !== 'returned');
       const tInc = activeGroups.reduce((s, g) => s + Number(g.total || 0), 0);
-      const tExp = shopData.expenses.filter((x) => inRange(x.date)).reduce((s, x) => s + Number(x.total || 0), 0);
+      const rangeExpenses = shopData.expenses.filter((x) => inRange(x.date));
+      const tExpGoods = rangeExpenses.reduce((s, x) => s + Number(x.total || 0), 0);
+      const tExpDeliv = rangeExpenses.reduce((s, x) => s + parseExpDelivery(x).amount, 0);
+      const tExp = tExpGoods + tExpDeliv;
       const tDebt = adm
         ? activeGroups.reduce((s, g) => s + Number(g.debt || 0), 0)
         : shopData.debts.reduce((s, d) => {
@@ -946,6 +1232,25 @@
       $('rExp').textContent = formatMoney(tExp);
       $('rProf').textContent = formatMoney(tInc - tExp);
       $('rDebt').textContent = formatMoney(tDebt);
+
+      if (adm && $('rExpDetailBody')) {
+        if ($('rExpGoodsSum')) $('rExpGoodsSum').textContent = formatMoney(tExpGoods);
+        if ($('rExpDelivSum')) $('rExpDelivSum').textContent = formatMoney(tExpDeliv);
+        $('rExpDetailBody').innerHTML = rangeExpenses.length
+          ? rangeExpenses.map((x) => {
+              const d = parseExpDelivery(x);
+              const gTot = Number(x.total || 0);
+              return `<tr>
+                <td>${escapeHtml(x.date)}</td>
+                <td><strong>${escapeHtml(x.name)}</strong></td>
+                <td>${formatMoney(gTot)}</td>
+                <td>${d.enabled ? `<span class="deliv-pill">🚚 ${formatMoney(d.amount)}</span>` : '<span class="muted">—</span>'}</td>
+                <td>${d.car ? escapeHtml(d.car) : '<span class="muted">—</span>'}</td>
+                <td style="color:var(--expense-l);font-weight:800;">${formatMoney(gTot + d.amount)}</td>
+              </tr>`;
+            }).join('')
+          : '<tr><td colspan="6" class="muted" style="text-align:center;padding:14px;">Bu davrda chiqim yo‘q</td></tr>';
+      }
 
       if (adm && $('rSellerSummaryBody')) {
         const sMap = new Map();
@@ -2464,25 +2769,199 @@
       await loadShopData();
     });
 
-    // Buy (Expenses)
+    // Buy (Expenses) — open modal + delivery toggle
+    if ($('openBuyModalBtn')) {
+      $('openBuyModalBtn').addEventListener('click', () => {
+        $('shBuyForm').reset();
+        $('buyQty').value = 1;
+        $('buyUnit').value = 'dona';
+        if ($('buyDelivChk')) $('buyDelivChk').checked = false;
+        if ($('buyDelivBox')) $('buyDelivBox').hidden = true;
+        if ($('buyAddModal')) $('buyAddModal').hidden = false;
+      });
+    }
+    if ($('buyDelivChk')) {
+      $('buyDelivChk').addEventListener('change', (e) => {
+        if ($('buyDelivBox')) $('buyDelivBox').hidden = !e.target.checked;
+      });
+    }
+    if ($('editBuyDelivChk')) {
+      $('editBuyDelivChk').addEventListener('change', (e) => {
+        if ($('editBuyDelivBox')) $('editBuyDelivBox').hidden = !e.target.checked;
+      });
+    }
+
     $('shBuyForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const qty = Number($('buyQty').value) || 0;
       const price = Number($('buyPrice').value) || 0;
+      const delivOn = Boolean($('buyDelivChk')?.checked);
+      const delivAmt = delivOn ? (Math.max(0, Number($('buyDelivAmt')?.value) || 0)) : 0;
+      const delivCar = delivOn ? String($('buyDelivCar')?.value || '').trim() : '';
       await sbFetch('saas_expenses', {
         method: 'POST', headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({
           id: uid('exp'), shop_id: session.shop.id, name: $('buyName').value.trim(), qty,
           unit: $('buyUnit').value.trim() || 'dona', price, total: Math.round(qty * price),
-          date: todayISO(), supplier: $('buySupplier').value.trim(), user_name: session.user.name,
+          date: todayISO(), supplier: $('buySupplier').value.trim(),
+          note: encodeExpNote(delivOn, delivAmt, delivCar),
+          user_name: session.user.name,
         }),
       });
       $('shBuyForm').reset();
       $('buyQty').value = 1;
       $('buyUnit').value = 'dona';
+      if ($('buyDelivBox')) $('buyDelivBox').hidden = true;
+      if ($('buyAddModal')) $('buyAddModal').hidden = true;
       toast('Xarid saqlandi!');
       await loadShopData();
     });
+
+    // Orders (Buyurtmalar) events
+    if ($('openOrderModalBtn')) {
+      $('openOrderModalBtn').addEventListener('click', () => openOrderModal(null));
+    }
+    if ($('ordFilterBar')) {
+      $('ordFilterBar').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ofilt]');
+        if (!b) return;
+        orderFilter = b.dataset.ofilt;
+        document.querySelectorAll('#ordFilterBar [data-ofilt]').forEach((x) => {
+          x.classList.toggle('btn-primary', x === b);
+          x.classList.toggle('btn-outline', x !== b);
+        });
+        renderOrdersView();
+      });
+    }
+    if ($('ordSearchIn')) {
+      $('ordSearchIn').addEventListener('input', (e) => {
+        orderSearch = e.target.value;
+        renderOrdersView();
+      });
+    }
+    if ($('ordAddItemBtn')) {
+      $('ordAddItemBtn').addEventListener('click', () => {
+        const lastType = ordDraftItems.length ? ordDraftItems[ordDraftItems.length - 1].type : 'area';
+        ordDraftItems.push(makeOrderItem(lastType));
+        renderOrderDraftItems();
+      });
+    }
+    if ($('ordItemsList')) {
+      $('ordItemsList').addEventListener('click', (e) => {
+        const tBtn = e.target.closest('[data-oi-type]');
+        if (tBtn) {
+          const idx = Number(tBtn.dataset.oiType);
+          const nextType = tBtn.dataset.type;
+          const prevName = ordDraftItems[idx]?.name || '';
+          ordDraftItems[idx] = { ...makeOrderItem(nextType), name: prevName };
+          renderOrderDraftItems();
+          return;
+        }
+        const del = e.target.closest('[data-oi-del]');
+        if (del) {
+          const idx = Number(del.dataset.oiDel);
+          ordDraftItems.splice(idx, 1);
+          renderOrderDraftItems();
+        }
+      });
+      $('ordItemsList').addEventListener('input', (e) => {
+        const el = e.target.closest('[data-oi][data-ok]');
+        if (!el) return;
+        const idx = Number(el.dataset.oi);
+        const key = el.dataset.ok;
+        if (!ordDraftItems[idx]) return;
+        ordDraftItems[idx][key] = (key === 'name' || key === 'unit') ? el.value : (Number(el.value) || 0);
+        updateOrderDraftTotals('calc');
+      });
+      $('ordItemsList').addEventListener('change', (e) => {
+        const el = e.target.closest('[data-oi][data-ok]');
+        if (!el) return;
+        const idx = Number(el.dataset.oi);
+        const key = el.dataset.ok;
+        if (!ordDraftItems[idx]) return;
+        ordDraftItems[idx][key] = (key === 'name' || key === 'unit') ? el.value : (Number(el.value) || 0);
+        updateOrderDraftTotals('calc');
+      });
+    }
+    if ($('ordDiscount')) {
+      $('ordDiscount').addEventListener('input', () => updateOrderDraftTotals('disc'));
+    }
+    if ($('ordFinalSum')) {
+      $('ordFinalSum').addEventListener('input', () => updateOrderDraftTotals('final'));
+    }
+    if ($('ordForm')) {
+      $('ordForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const existingId = $('ordId').value;
+        let sub = 0;
+        let area = 0;
+        ordDraftItems.forEach((it) => {
+          const c = calcOrderItem(it);
+          sub += c.total;
+          area += c.area;
+        });
+        const disc = Math.max(0, Math.min(sub, Number($('ordDiscount').value) || 0));
+        const finalTot = Math.max(0, sub - disc);
+        const orderObj = {
+          id: existingId || uid('ord'),
+          shop_id: session.shop.id,
+          date: todayISO(),
+          customer: $('ordCustomer').value.trim(),
+          phone: $('ordPhone').value.trim(),
+          status: $('ordStatus').value || 'new',
+          note: $('ordNote').value.trim(),
+          items: JSON.parse(JSON.stringify(ordDraftItems)),
+          total_area: Number(area.toFixed(4)),
+          subtotal: Math.round(sub),
+          discount: Math.round(disc),
+          final_total: Math.round(finalTot),
+          user_name: session.user.name,
+        };
+        if (!Array.isArray(shopData.orders)) shopData.orders = [];
+        const exIdx = shopData.orders.findIndex((o) => o.id === orderObj.id);
+        if (exIdx >= 0) {
+          orderObj.date = shopData.orders[exIdx].date || orderObj.date;
+          shopData.orders[exIdx] = orderObj;
+        } else {
+          shopData.orders.unshift(orderObj);
+        }
+        saveOrdersLocal(shopData.orders);
+        // Best-effort Supabase sync if saas_orders table exists
+        try {
+          if (exIdx >= 0) {
+            await sbFetch(`saas_orders?id=eq.${encodeURIComponent(orderObj.id)}`, { method: 'PATCH', body: JSON.stringify(orderObj) });
+          } else {
+            await sbFetch('saas_orders', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(orderObj) });
+          }
+        } catch {}
+        $('orderModal').hidden = true;
+        updateOrderBadge();
+        renderOrdersView();
+        toast(existingId ? 'Buyurtma yangilandi!' : 'Buyurtma saqlandi! ✅');
+      });
+    }
+    if ($('shOrdersList')) {
+      $('shOrdersList').addEventListener('click', async (e) => {
+        const editBtn = e.target.closest('[data-ord-edit]');
+        if (editBtn) {
+          const o = (shopData.orders || []).find((i) => i.id === editBtn.dataset.ordEdit);
+          if (o) openOrderModal(o);
+          return;
+        }
+        const delBtn = e.target.closest('[data-ord-del]');
+        if (delBtn) {
+          const id = delBtn.dataset.ordDel;
+          const ok = typeof askIconConfirm === 'function' ? await askIconConfirm() : true;
+          if (!ok) return;
+          shopData.orders = (shopData.orders || []).filter((i) => i.id !== id);
+          saveOrdersLocal(shopData.orders);
+          try { await sbFetch(`saas_orders?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }); } catch {}
+          updateOrderBadge();
+          renderOrdersView();
+          toast('Buyurtma o‘chirildi');
+        }
+      });
+    }
 
     // Dashboard period filters (Bugungi / 1 haftalik / Oylik / Yillik)
     document.querySelectorAll('[data-dfilt]').forEach((btn) => {
@@ -2503,6 +2982,7 @@
         if (!btn) return;
         const x = shopData.expenses.find((i) => i.id === btn.dataset.editBuy);
         if (!x) return;
+        const d = parseExpDelivery(x);
         $('editBuyId').value = x.id;
         $('editBuyDate').value = x.date || todayISO();
         $('editBuyName').value = x.name || '';
@@ -2510,6 +2990,10 @@
         $('editBuyUnit').value = x.unit || 'dona';
         $('editBuyPrice').value = x.price ?? 0;
         $('editBuySupplier').value = x.supplier || '';
+        if ($('editBuyDelivChk')) $('editBuyDelivChk').checked = d.enabled;
+        if ($('editBuyDelivBox')) $('editBuyDelivBox').hidden = !d.enabled;
+        if ($('editBuyDelivAmt')) $('editBuyDelivAmt').value = d.enabled ? d.amount : '';
+        if ($('editBuyDelivCar')) $('editBuyDelivCar').value = d.enabled ? d.car : '';
         $('editBuyModal').hidden = false;
       });
     }
@@ -2519,6 +3003,9 @@
         const id = $('editBuyId').value;
         const qty = Number($('editBuyQty').value) || 0;
         const price = Number($('editBuyPrice').value) || 0;
+        const delivOn = Boolean($('editBuyDelivChk')?.checked);
+        const delivAmt = delivOn ? (Math.max(0, Number($('editBuyDelivAmt')?.value) || 0)) : 0;
+        const delivCar = delivOn ? String($('editBuyDelivCar')?.value || '').trim() : '';
         const patch = {
           date: $('editBuyDate').value || todayISO(),
           name: $('editBuyName').value.trim(),
@@ -2527,6 +3014,7 @@
           price,
           total: Math.round(qty * price),
           supplier: $('editBuySupplier').value.trim(),
+          note: encodeExpNote(delivOn, delivAmt, delivCar),
         };
         if (!patch.name) return;
         try {

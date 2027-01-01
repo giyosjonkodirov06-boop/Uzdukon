@@ -199,6 +199,7 @@
         <button type="button" class="nav-btn active" data-view="dash" id="shNavDash">🏠 Bosh sahifa</button>
         <button type="button" class="nav-btn" data-view="sell">🛒 Kirim (Sotuv)</button>
         <button type="button" class="nav-btn" data-view="buy" id="shNavBuy">⬇️ Chiqim (Xarid)</button>
+        <button type="button" class="nav-btn" data-view="orders" id="shNavOrders">📋 Buyurtmalar <span class="nav-badge" id="shOrderBadge" hidden>0</span></button>
         <button type="button" class="nav-btn" data-view="stock">📦 Ombor</button>
         <button type="button" class="nav-btn" data-view="debts">📝 Nasiya <span class="nav-badge" id="shDebtBadge" hidden>0</span></button>
         <button type="button" class="nav-btn" data-view="reports" id="shNavReports">📊 Hisobot</button>
@@ -356,35 +357,46 @@
         <!-- BUY (EXPENSES — ADMIN) -->
         <section class="view" id="view-buy">
           <article class="card">
-            <div class="card-head"><h2>Chiqim (Tovar / Xomashyo olish)</h2></div>
-            <form id="shBuyForm" class="form-grid">
-              <label class="field"><span>Nomi</span><input type="text" id="buyName" class="input" required /></label>
-              <label class="field"><span>Soni</span><input type="number" id="buyQty" class="input" min="0.1" step="any" value="1" required /></label>
-              <label class="field">
-                <span>Birlik</span>
-                <select id="buyUnit" class="input">
-                  <option value="dona">dona</option>
-                  <option value="m">m (metr)</option>
-                  <option value="sm">sm</option>
-                  <option value="kg">kg</option>
-                  <option value="g">g (gramm)</option>
-                  <option value="litr">litr</option>
-                  <option value="kv.m">kv.m</option>
-                  <option value="rulon">rulon</option>
-                  <option value="qop">qop</option>
-                  <option value="quti">quti</option>
-                  <option value="to‘plam">to‘plam</option>
-                  <option value="juft">juft</option>
-                </select>
-              </label>
-              <label class="field"><span>Narxi</span><input type="number" id="buyPrice" class="input" min="0" step="any" placeholder="so‘m" required /></label>
-              <label class="field"><span>Yetkazib beruvchi</span><input type="text" id="buySupplier" class="input" /></label>
-              <button type="submit" class="btn btn-danger">💾 Saqlash</button>
-            </form>
+            <div class="card-head" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h2>Chiqim (Tovar / Xomashyo olish)</h2>
+                <div class="muted" id="buySummarySub" style="font-size:12.5px;margin-top:2px;">Xaridlar va yetkazib berish</div>
+              </div>
+              <button type="button" class="btn btn-danger" id="openBuyModalBtn">+ Qo‘shish</button>
+            </div>
+            <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-top:6px;">
+              <div class="kpi red"><span>Mahsulot xaridi</span><strong id="buySumGoods">0 so‘m</strong></div>
+              <div class="kpi gold"><span>🚚 Yetkazib berish</span><strong id="buySumDeliv">0 so‘m</strong></div>
+              <div class="kpi red"><span>Jami chiqim</span><strong id="buySumAll">0 so‘m</strong></div>
+            </div>
           </article>
           <article class="card">
-            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sana</th><th>Nomi</th><th>Soni</th><th>Narxi</th><th>Jami</th><th>Kim</th><th>Amal</th></tr></thead><tbody id="shBuyBody"></tbody></table></div>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sana</th><th>Nomi</th><th>Soni</th><th>Narxi</th><th>Yetkazib berish</th><th>Jami</th><th>Kim</th><th>Amal</th></tr></thead><tbody id="shBuyBody"></tbody></table></div>
           </article>
+        </section>
+
+        <!-- ORDERS (BUYURTMALAR) -->
+        <section class="view" id="view-orders">
+          <article class="card">
+            <div class="card-head" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h2>📋 Buyurtmalar</h2>
+                <div class="muted" id="ordSummarySub" style="font-size:12.5px;margin-top:2px;">Dona, o‘lcham (m/sm) va yuza (m²) bo‘yicha buyurtmalar</div>
+              </div>
+              <button type="button" class="btn btn-primary" id="openOrderModalBtn">+ Buyurtma yaratish</button>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:6px;">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;" id="ordFilterBar">
+                <button type="button" class="btn btn-primary btn-sm" data-ofilt="all">Hammasi</button>
+                <button type="button" class="btn btn-outline btn-sm" data-ofilt="new">Yangi</button>
+                <button type="button" class="btn btn-outline btn-sm" data-ofilt="progress">Jarayonda</button>
+                <button type="button" class="btn btn-outline btn-sm" data-ofilt="ready">Tayyor</button>
+                <button type="button" class="btn btn-outline btn-sm" data-ofilt="done">Topshirildi</button>
+              </div>
+              <input type="search" id="ordSearchIn" class="input" placeholder="🔍 Egasi / telefon..." style="width:200px;padding:6px 10px;font-size:12.5px;" />
+            </div>
+          </article>
+          <div id="shOrdersList" class="ord-list"></div>
         </section>
 
         <!-- WAREHOUSE -->
@@ -495,6 +507,16 @@
             <div class="kpi gold" id="rProfCard"><span>Sof foyda</span><strong id="rProf">0 so‘m</strong></div>
             <div class="kpi red"><span id="rDebtLbl">Ochiq nasiya</span><strong id="rDebt">0 so‘m</strong></div>
           </div>
+          <article class="card" id="rExpDetailCard">
+            <div class="card-head" style="flex-wrap:wrap;gap:8px;">
+              <h2>🚚 Chiqim hisoboti (yetkazib berish alohida)</h2>
+              <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:13px;font-weight:800;">
+                <span class="muted">Xarid: <strong id="rExpGoodsSum" style="color:var(--expense-l);">0 so‘m</strong></span>
+                <span class="muted">Yetkazib berish: <strong id="rExpDelivSum" style="color:var(--gold);">0 so‘m</strong></span>
+              </div>
+            </div>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Sana</th><th>Nomi</th><th>Xarid summasi</th><th>Yetkazib berish</th><th>Mashinasi</th><th>Jami</th></tr></thead><tbody id="rExpDetailBody"></tbody></table></div>
+          </article>
           <article class="card" id="rSellerSummaryCard">
             <div class="card-head"><h2>👥 Sotuvchilar bo‘yicha jami</h2></div>
             <div class="table-wrap"><table class="tbl"><thead><tr><th>Sotuvchi</th><th>Cheklar</th><th>Jami savdo</th><th>Naqd tushgan</th><th>Ochiq nasiya</th></tr></thead><tbody id="rSellerSummaryBody"></tbody></table></div>
@@ -780,6 +802,102 @@
     </div>
   </div>
 
+  <!-- ADD EXPENSE (CHIQIM) MODAL -->
+  <div class="modal-bg" id="buyAddModal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>➕ Chiqim qo‘shish</h3><button type="button" class="icon-close" data-close="buyAddModal">×</button></div>
+      <form id="shBuyForm" class="form-stack">
+        <label class="field"><span>Nomi</span><input type="text" id="buyName" class="input" required /></label>
+        <div class="form-row">
+          <label class="field"><span>Soni</span><input type="number" id="buyQty" class="input" min="0.1" step="any" value="1" required /></label>
+          <label class="field">
+            <span>Birlik</span>
+            <select id="buyUnit" class="input">
+              <option value="dona">dona</option>
+              <option value="m">m (metr)</option>
+              <option value="sm">sm</option>
+              <option value="kg">kg</option>
+              <option value="g">g (gramm)</option>
+              <option value="litr">litr</option>
+              <option value="kv.m">kv.m</option>
+              <option value="rulon">rulon</option>
+              <option value="qop">qop</option>
+              <option value="quti">quti</option>
+              <option value="to‘plam">to‘plam</option>
+              <option value="juft">juft</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>Narxi (1 birlik)</span><input type="number" id="buyPrice" class="input" min="0" step="any" placeholder="so‘m" required /></label>
+        <label class="field"><span>Yetkazib beruvchi</span><input type="text" id="buySupplier" class="input" /></label>
+        <label class="deliv-toggle">
+          <input type="checkbox" id="buyDelivChk" />
+          <span>🚚 Yetkazib berish (yo‘l kira)</span>
+        </label>
+        <div id="buyDelivBox" class="deliv-box" hidden>
+          <label class="field"><span>Yetkazib berish summasi (so‘m)</span><input type="number" id="buyDelivAmt" class="input" min="0" step="any" placeholder="0" /></label>
+          <label class="field"><span>Mashinasi</span><input type="text" id="buyDelivCar" class="input" placeholder="Masalan: Damas 01 A 123 AA" /></label>
+        </div>
+        <div class="form-row">
+          <button type="button" class="btn btn-outline" data-close="buyAddModal">Bekor</button>
+          <button type="submit" class="btn btn-danger">💾 Saqlash</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CREATE / EDIT ORDER MODAL -->
+  <div class="modal-bg" id="orderModal" hidden>
+    <div class="modal order-modal">
+      <div class="modal-head"><h3 id="ordModalTitle">📋 Buyurtma yaratish</h3><button type="button" class="icon-close" data-close="orderModal">×</button></div>
+      <form id="ordForm" class="form-stack">
+        <input type="hidden" id="ordId" />
+        <div class="form-row">
+          <label class="field"><span>Buyurtma egasi</span><input type="text" id="ordCustomer" class="input" placeholder="Mijoz ismi" required /></label>
+          <label class="field"><span>Telefon raqami</span><input type="tel" id="ordPhone" class="input" placeholder="+998 __-___-__-__" maxlength="17" required /></label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Holati</span>
+            <select id="ordStatus" class="input">
+              <option value="new">🟡 Yangi</option>
+              <option value="progress">🔵 Jarayonda</option>
+              <option value="ready">🟢 Tayyor</option>
+              <option value="done">✅ Topshirildi</option>
+            </select>
+          </label>
+          <label class="field"><span>Izoh</span><input type="text" id="ordNote" class="input" placeholder="Ixtiyoriy izoh..." /></label>
+        </div>
+
+        <div class="ord-items-head">
+          <strong>Buyurtma tarkibi</strong>
+          <button type="button" class="btn btn-primary btn-sm" id="ordAddItemBtn">+ Yana qo‘shish</button>
+        </div>
+        <div id="ordItemsList" class="ord-items-list"></div>
+
+        <div class="ord-totals-box">
+          <div class="ord-tot-row"><span>Jami yuza:</span><strong id="ordTotalArea">0.00 m²</strong></div>
+          <div class="ord-tot-row"><span>Jami summa:</span><strong id="ordSubTotal">0 so‘m</strong></div>
+          <div class="form-row" style="margin-top:4px;">
+            <label class="field">
+              <span>Chegirma (so‘m)</span>
+              <input type="number" id="ordDiscount" class="input" min="0" step="any" value="0" style="text-align:right;font-weight:800;" />
+            </label>
+            <label class="field">
+              <span>Oladigan summa (so‘m)</span>
+              <input type="number" id="ordFinalSum" class="input" min="0" step="any" value="0" style="text-align:right;font-weight:900;color:var(--gold);" />
+            </label>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <button type="button" class="btn btn-outline" data-close="orderModal">Bekor</button>
+          <button type="submit" class="btn btn-income">💾 Saqlash</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- EDIT EXPENSE MODAL -->
   <div class="modal-bg" id="editBuyModal" hidden>
     <div class="modal">
@@ -810,6 +928,14 @@
         </div>
         <label class="field"><span>Narxi</span><input type="number" id="editBuyPrice" class="input" min="0" step="any" placeholder="so‘m" required /></label>
         <label class="field"><span>Yetkazib beruvchi</span><input type="text" id="editBuySupplier" class="input" /></label>
+        <label class="deliv-toggle">
+          <input type="checkbox" id="editBuyDelivChk" />
+          <span>🚚 Yetkazib berish (yo‘l kira)</span>
+        </label>
+        <div id="editBuyDelivBox" class="deliv-box" hidden>
+          <label class="field"><span>Yetkazib berish summasi (so‘m)</span><input type="number" id="editBuyDelivAmt" class="input" min="0" step="any" placeholder="0" /></label>
+          <label class="field"><span>Mashinasi</span><input type="text" id="editBuyDelivCar" class="input" placeholder="Masalan: Damas 01 A 123 AA" /></label>
+        </div>
         <div class="form-row">
           <button type="button" class="btn btn-outline" data-close="editBuyModal">Bekor</button>
           <button type="submit" class="btn btn-income">💾 Saqlash</button>
@@ -894,13 +1020,13 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="./config.js?v=20261231_6"></script>
-  <script src="./api.js?v=20261231_6"></script>
-  <script src="./app.js?v=20261231_6"></script>
+  <script src="./config.js?v=20270101_1"></script>
+  <script src="./api.js?v=20270101_1"></script>
+  <script src="./app.js?v=20270101_1"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20261231_6').catch(function () {});
+        navigator.serviceWorker.register('./sw.js?v=20270101_1').catch(function () {});
       });
     }
   </script>
