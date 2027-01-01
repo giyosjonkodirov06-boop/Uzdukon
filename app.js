@@ -159,11 +159,11 @@
   }
 
   function makeOrderItem(type = 'area') {
-    const base = { laborOn: false, laborMode: 'unit', laborUnit: 0, laborSqm: 0 };
-    if (type === 'unit') return { type: 'unit', name: '', qty: 1, price: 0, ...base };
-    if (type === 'kg') return { type: 'kg', name: '', kg: 1, price: 0, ...base };
-    if (type === 'length') return { type: 'length', name: '', len: 1, unit: 'm', qty: 1, price: 0, ...base };
-    return { type: 'area', name: '', w: 50, h: 60, unit: 'sm', qty: 1, price: 0, unitPrice: 0, ...base };
+    const base = { laborOn: false, laborMode: 'unit', laborUnit: '', laborSqm: '' };
+    if (type === 'unit') return { type: 'unit', name: '', qty: '', price: '', ...base };
+    if (type === 'kg') return { type: 'kg', name: '', kg: '', price: '', ...base };
+    if (type === 'length') return { type: 'length', name: '', len: '', unit: 'm', qty: '', price: '', ...base };
+    return { type: 'area', name: '', w: '', h: '', unit: 'sm', qty: '', price: '', unitPrice: '', ...base };
   }
 
   function calcOrderItem(it) {
@@ -316,30 +316,31 @@
       if (it.type === 'unit') {
         fieldsHtml = `
           <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Profil, burchak..." required /></label>
-          <label class="field"><span>Soni (dona)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="0.01" step="any" value="${it.qty}" /></label>
-          <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+          <label class="field"><span>Soni (dona)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="0.01" step="any" placeholder="1" value="${it.qty !== '' && it.qty !== undefined && it.qty !== null ? it.qty : ''}" /></label>
+          <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" placeholder="so‘m" value="${Number(it.price) > 0 ? it.price : ''}" /></label>`;
       } else if (it.type === 'kg') {
         fieldsHtml = `
           <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Temir, sement..." required /></label>
-          <label class="field"><span>Og‘irligi (kg)</span><input type="number" class="input" data-oi="${i}" data-ok="kg" min="0.01" step="any" value="${it.kg ?? 1}" /></label>
-          <label class="field"><span>Narxi (1 kg)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+          <label class="field"><span>Og‘irligi (kg)</span><input type="number" class="input" data-oi="${i}" data-ok="kg" min="0.01" step="any" placeholder="1" value="${it.kg !== '' && it.kg !== undefined && it.kg !== null ? it.kg : ''}" /></label>
+          <label class="field"><span>Narxi (1 kg)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" placeholder="so‘m" value="${Number(it.price) > 0 ? it.price : ''}" /></label>`;
       } else if (it.type === 'length') {
         fieldsHtml = `
           <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Plintus, kabel..." required /></label>
-          <label class="field"><span>Uzunligi</span><input type="number" class="input" data-oi="${i}" data-ok="len" min="0.01" step="any" value="${it.len}" /></label>
+          <label class="field"><span>Uzunligi</span><input type="number" class="input" data-oi="${i}" data-ok="len" min="0.01" step="any" placeholder="1" value="${it.len !== '' && it.len !== undefined && it.len !== null ? it.len : ''}" /></label>
           <label class="field"><span>Birlik</span><select class="input" data-oi="${i}" data-ok="unit"><option value="m" ${it.unit === 'm' ? 'selected' : ''}>m</option><option value="sm" ${it.unit === 'sm' ? 'selected' : ''}>sm</option></select></label>
-          <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" value="${it.qty}" /></label>
-          <label class="field"><span>Narxi (1 m)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+          <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" placeholder="1" value="${it.qty !== '' && it.qty !== undefined && it.qty !== null ? it.qty : ''}" /></label>
+          <label class="field"><span>Narxi (1 m)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" placeholder="so‘m" value="${Number(it.price) > 0 ? it.price : ''}" /></label>`;
       } else {
-        const up = it.unitPrice !== undefined ? it.unitPrice : Math.round((Number(it.price) || 0) * c.areaOne);
+        const upRaw = it.unitPrice !== undefined ? it.unitPrice : Math.round((Number(it.price) || 0) * c.areaOne);
+        const up = Number(upRaw) > 0 ? upRaw : '';
         fieldsHtml = `
           <label class="field" style="grid-column:span 2;"><span>Mahsulot nomi</span><input type="text" class="input" data-oi="${i}" data-ok="name" value="${escapeHtml(it.name)}" placeholder="Masalan: Patalok" required /></label>
-          <label class="field"><span>Eni</span><input type="number" class="input" data-oi="${i}" data-ok="w" min="0.01" step="any" value="${it.w}" /></label>
-          <label class="field"><span>Bo‘yi</span><input type="number" class="input" data-oi="${i}" data-ok="h" min="0.01" step="any" value="${it.h}" /></label>
+          <label class="field"><span>Eni</span><input type="number" class="input" data-oi="${i}" data-ok="w" min="0.01" step="any" placeholder="50" value="${it.w !== '' && it.w !== undefined && it.w !== null ? it.w : ''}" /></label>
+          <label class="field"><span>Bo‘yi</span><input type="number" class="input" data-oi="${i}" data-ok="h" min="0.01" step="any" placeholder="60" value="${it.h !== '' && it.h !== undefined && it.h !== null ? it.h : ''}" /></label>
           <label class="field"><span>Birlik</span><select class="input" data-oi="${i}" data-ok="unit"><option value="sm" ${it.unit === 'sm' ? 'selected' : ''}>sm</option><option value="m" ${it.unit === 'm' ? 'selected' : ''}>m</option></select></label>
-          <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" value="${it.qty}" /></label>
-          <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="unitPrice" min="0" step="any" value="${up}" /></label>
-          <label class="field"><span>Narxi (1 m²)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" value="${it.price}" /></label>`;
+          <label class="field"><span>Soni (ta)</span><input type="number" class="input" data-oi="${i}" data-ok="qty" min="1" step="any" placeholder="1" value="${it.qty !== '' && it.qty !== undefined && it.qty !== null ? it.qty : ''}" /></label>
+          <label class="field"><span>Narxi (1 dona)</span><input type="number" class="input" data-oi="${i}" data-ok="unitPrice" min="0" step="any" placeholder="so‘m" value="${up}" /></label>
+          <label class="field"><span>Narxi (1 m²)</span><input type="number" class="input" data-oi="${i}" data-ok="price" min="0" step="any" placeholder="so‘m" value="${Number(it.price) > 0 ? it.price : ''}" /></label>`;
       }
       const itemLab = calcItemLabor(it, c);
       const labHtml = it.type === 'area'
@@ -350,7 +351,7 @@
         : `<label class="field"><span>Usta haqi (${it.type === 'kg' ? '1 kg' : (it.type === 'length' ? '1 m' : '1 dona')})</span><input type="number" class="input" data-oi="${i}" data-ok="laborUnit" min="0" step="any" placeholder="so‘m" value="${Number(it.laborUnit) > 0 ? Math.round(Number(it.laborUnit)) : ''}" /></label>`;
       const isNewCard = i === ordAnimIndex;
       return `
-        <div class="ord-item-card ${isNewCard ? 'is-entering is-pulse' : ''}">
+        <div class="ord-item-card ord-theme-${i % 6} ${isNewCard ? 'is-entering is-pulse' : ''}">
           <div class="ord-item-top">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="ord-item-num ${isNewCard ? 'is-bump' : ''}">#${i + 1}</span>
