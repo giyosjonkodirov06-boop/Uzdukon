@@ -256,9 +256,26 @@
       if (areaSum > 0) metaParts.push(`${areaSum.toFixed(2)} m²`);
       if (kgSum > 0) metaParts.push(`${kgSum.toFixed(2)} kg`);
       if (!metaParts.length) metaParts.push(`${items.length} ta band`);
-      const isLocked = st === 'done';
+      const isSuper = Boolean(session?.fromSuper);
+      const isAdm = isShopAdmin();
+      const stageOrder = { new: 0, progress: 1, ready: 2, done: 3 };
+      const curRank = stageOrder[st] ?? -1;
+      const isDone = st === 'done';
+      const isLocked = isDone && !isSuper;
+      const disBtn = (targetSt) => {
+        if (isSuper) return '';
+        if (isDone) return 'disabled';
+        if (targetSt in stageOrder && curRank >= 0 && stageOrder[targetSt] < curRank) return 'disabled';
+        return '';
+      };
+      const stBy = (o.status_by && typeof o.status_by === 'object') ? o.status_by : {};
+      const trailParts = [];
+      if (stBy.progress) trailParts.push(`🔵 Jarayonda: <strong>${escapeHtml(stBy.progress)}</strong>`);
+      if (stBy.ready) trailParts.push(`🟢 Tayyor: <strong>${escapeHtml(stBy.ready)}</strong>`);
+      if (stBy.done || o.delivered_by) trailParts.push(`✅ Yetkazdi: <strong>${escapeHtml(stBy.done || o.delivered_by)}</strong>`);
+      if (stBy.cancelled) trailParts.push(`❌ Bekor qildi: <strong>${escapeHtml(stBy.cancelled)}</strong>`);
       return `
-        <article class="ord-card ${st === 'cancelled' ? 'is-cancelled' : (isLocked ? 'is-done' : '')}">
+        <article class="ord-card ${st === 'cancelled' ? 'is-cancelled' : (isDone ? 'is-done' : '')}">
           <div class="ord-watermark ${escapeHtml(st)}">${escapeHtml(wmTxt)}</div>
           <div class="ord-card-head">
             <div>
@@ -270,9 +287,13 @@
               <div class="muted" style="font-size:12.5px;margin-top:3px;">
                 📞 ${escapeHtml(o.phone || '—')} · 📅 ${escapeHtml(o.date || '')}${o.note ? ` · ${escapeHtml(o.note)}` : ''}
               </div>
+              <div class="muted" style="font-size:11.8px;margin-top:3px;display:flex;flex-wrap:wrap;gap:8px;">
+                <span>👤 Yaratdi: <strong style="color:var(--text);">${escapeHtml(o.user_name || '—')}</strong></span>
+                ${trailParts.map((t) => `<span>→ ${t}</span>`).join('')}
+              </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:17px;font-weight:900;color:${isLocked ? '#fbbf24' : 'var(--income-l)'};">${formatMoney(fin)}</div>
+              <div style="font-size:17px;font-weight:900;color:${isDone ? '#fbbf24' : 'var(--income-l)'};">${formatMoney(fin)}</div>
               ${disc > 0 ? `<div class="muted" style="font-size:11.5px;">Chegirma: −${formatMoney(disc)} (Asl: ${formatMoney(subTot)})</div>` : ''}
             </div>
           </div>
@@ -295,13 +316,13 @@
             </div>
             <div class="ord-actions-split">
               <div class="ord-3d-row">
-                <button type="button" class="ord-3d-btn new ${st === 'new' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="new" ${isLocked ? 'disabled' : ''}>🟡 Yangi</button>
-                <button type="button" class="ord-3d-btn progress ${st === 'progress' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="progress" ${isLocked ? 'disabled' : ''}>🔵 Jarayonda</button>
-                <button type="button" class="ord-3d-btn ready ${st === 'ready' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="ready" ${isLocked ? 'disabled' : ''}>🟢 Tayyor</button>
-                <button type="button" class="ord-3d-btn done ${st === 'done' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="done" ${isLocked ? 'disabled' : ''}>✅ Yetkazib berildi</button>
-                <button type="button" class="ord-3d-btn cancelled ${st === 'cancelled' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="cancelled" ${isLocked ? 'disabled' : ''}>❌ Bekor qilish</button>
+                <button type="button" class="ord-3d-btn new ${st === 'new' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="new" ${disBtn('new')}>${disBtn('new') ? '🔒 ' : '🟡 '}Yangi</button>
+                <button type="button" class="ord-3d-btn progress ${st === 'progress' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="progress" ${disBtn('progress')}>${disBtn('progress') ? '🔒 ' : '🔵 '}Jarayonda</button>
+                <button type="button" class="ord-3d-btn ready ${st === 'ready' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="ready" ${disBtn('ready')}>${disBtn('ready') ? '🔒 ' : '🟢 '}Tayyor</button>
+                <button type="button" class="ord-3d-btn done ${st === 'done' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="done" ${disBtn('done')}>${disBtn('done') ? '🔒 ' : '✅ '}Yetkazib berildi</button>
+                <button type="button" class="ord-3d-btn cancelled ${st === 'cancelled' ? 'is-active' : ''}" data-ord-status="${escapeHtml(o.id)}" data-st="cancelled" ${disBtn('cancelled')}>${disBtn('cancelled') ? '🔒 ' : '❌ '}Bekor qilish</button>
               </div>
-              ${isLocked ? `<button type="button" class="ord-3d-btn cancelled ord-3d-revert-btn" data-ord-revert="${escapeHtml(o.id)}">↩️ Bekor qilish</button>` : ''}
+              ${(isDone && isAdm) ? `<button type="button" class="ord-3d-btn cancelled ord-3d-revert-btn" data-ord-revert="${escapeHtml(o.id)}">↩️ Bekor qilish</button>` : ''}
             </div>
           </div>
         </article>`;
@@ -1440,12 +1461,13 @@
               <td>${escapeHtml(g.date || '')}</td>
               <td><strong>${escapeHtml(g.customer || 'Mijoz')}</strong></td>
               <td>${escapeHtml(g.phone || '—')}</td>
+              <td><strong>${escapeHtml(g.sellerName || '—')}</strong></td>
               <td><button type="button" class="ord-gold-chk-btn" data-view-rcp="${escapeHtml(g.key)}">🧾 Chek (${g.items.length})</button></td>
               <td style="color:#047857;font-weight:800;">${formatMoney(g.paid)}</td>
               <td style="color:${g.debt > 0 ? '#b91c1c' : '#574200'};font-weight:800;">${g.debt > 0 ? formatMoney(g.debt) : '—'}</td>
               <td style="font-weight:900;">${formatMoney(g.total)}</td>
             </tr>`).join('')
-          : '<tr><td colspan="7" style="text-align:center;padding:14px;opacity:0.75;">Bu davrda yetkazib berilgan buyurtma yo‘q</td></tr>';
+          : '<tr><td colspan="8" style="text-align:center;padding:14px;opacity:0.75;">Bu davrda yetkazib berilgan buyurtma yo‘q</td></tr>';
       }
 
       if (adm && $('rExpDetailBody')) {
@@ -2970,6 +2992,8 @@
           ordSnap.prev_status = ordSnap.status && ordSnap.status !== 'done' ? ordSnap.status : 'ready';
           ordSnap.status = 'done';
           ordSnap.delivered_date = dateStr;
+          ordSnap.delivered_by = session.user.name;
+          ordSnap.status_by = { ...(ordSnap.status_by || {}), done: session.user.name };
           ordSnap.receipt_no = rcpNo;
           ordSnap.discount = discAmt;
           ordSnap.final_total = finalTotal;
@@ -3355,9 +3379,14 @@
         if (!Array.isArray(shopData.orders)) shopData.orders = [];
         const exIdx = shopData.orders.findIndex((o) => o.id === orderObj.id);
         if (exIdx >= 0) {
-          orderObj.date = shopData.orders[exIdx].date || orderObj.date;
+          const prevOrd = shopData.orders[exIdx];
+          orderObj.date = prevOrd.date || orderObj.date;
+          orderObj.user_name = prevOrd.user_name || orderObj.user_name;
+          if (prevOrd.status_by) orderObj.status_by = prevOrd.status_by;
+          if (prevOrd.delivered_by) orderObj.delivered_by = prevOrd.delivered_by;
           shopData.orders[exIdx] = orderObj;
         } else {
+          orderObj.status_by = { new: session.user.name };
           shopData.orders.unshift(orderObj);
         }
         saveOrdersLocal(shopData.orders);
@@ -3380,6 +3409,7 @@
       $('shOrdersList').addEventListener('click', async (e) => {
         const revBtn = e.target.closest('[data-ord-revert]');
         if (revBtn) {
+          if (!isShopAdmin()) { toast('Faqat do‘kon egasi bekor qila oladi!', true); return; }
           const id = revBtn.dataset.ordRevert;
           const o = (shopData.orders || []).find((i) => i.id === id);
           if (!o || o.status !== 'done') return;
@@ -3421,7 +3451,16 @@
           const id = stBtn.dataset.ordStatus;
           const nextSt = stBtn.dataset.st;
           const o = (shopData.orders || []).find((i) => i.id === id);
-          if (!o || o.status === 'done' || o.status === nextSt) return;
+          const isSuper = Boolean(session?.fromSuper);
+          const stageOrder = { new: 0, progress: 1, ready: 2, done: 3 };
+          if (!o || o.status === nextSt) return;
+          if (!isSuper) {
+            if (o.status === 'done') return;
+            if (nextSt in stageOrder && (o.status in stageOrder) && stageOrder[nextSt] < stageOrder[o.status]) {
+              toast('Oldingi bosqich qulflangan! Faqat Super-Admin ochadi.', true);
+              return;
+            }
+          }
           const ok = typeof askIconConfirm === 'function' ? await askIconConfirm() : true;
           if (!ok) return;
           if (nextSt === 'done') {
@@ -3429,6 +3468,7 @@
             return;
           }
           o.status = nextSt;
+          o.status_by = { ...(o.status_by || {}), [nextSt]: session.user.name };
           saveOrdersLocal(shopData.orders);
           try {
             await sbFetch(`saas_orders?id=eq.${encodeURIComponent(id)}`, {
