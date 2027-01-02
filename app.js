@@ -464,6 +464,19 @@
     }
   }
 
+  function setOrderModalStep(step) {
+    const isSave = step === 'save';
+    if ($('ordEditBody')) $('ordEditBody').hidden = isSave;
+    if ($('ordStep1Foot')) $('ordStep1Foot').hidden = isSave;
+    if ($('ordSaveStep')) $('ordSaveStep').hidden = !isSave;
+    if (isSave) {
+      updateOrderDraftTotals('calc');
+      if (document.activeElement && document.activeElement.blur) {
+        try { document.activeElement.blur(); } catch {}
+      }
+    }
+  }
+
   function resetOrderFormToBlank() {
     $('ordId').value = '';
     editingOrderStatus = 'new';
@@ -478,6 +491,7 @@
     if ($('ordDelivAmt')) $('ordDelivAmt').value = '';
     ordDraftItems = [makeOrderItem('area')];
     renderOrderDraftItems();
+    setOrderModalStep('edit');
   }
 
   function openOrderModal(existingOrder = null) {
@@ -506,6 +520,7 @@
       ? JSON.parse(JSON.stringify(existingOrder.items)).map((it) => ({ laborOn: false, laborMode: 'unit', laborUnit: 0, laborSqm: 0, ...it }))
       : [makeOrderItem('area')];
     renderOrderDraftItems();
+    setOrderModalStep('edit');
     $('orderModal').hidden = false;
   }
 
@@ -3336,9 +3351,26 @@
     if ($('ordFinalSum')) {
       $('ordFinalSum').addEventListener('input', () => updateOrderDraftTotals('final'));
     }
+    if ($('ordToSaveStepBtn')) {
+      $('ordToSaveStepBtn').addEventListener('click', () => {
+        const form = $('ordForm');
+        if (form && !form.reportValidity()) return;
+        setOrderModalStep('save');
+      });
+    }
+    if ($('ordBackToEditBtn')) {
+      $('ordBackToEditBtn').addEventListener('click', () => {
+        setOrderModalStep('edit');
+      });
+    }
     if ($('ordForm')) {
       $('ordForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if ($('ordSaveStep') && $('ordSaveStep').hidden) {
+          if (!$('ordForm').reportValidity()) return;
+          setOrderModalStep('save');
+          return;
+        }
         const existingId = $('ordId').value;
         let itemsSub = 0;
         let area = 0;

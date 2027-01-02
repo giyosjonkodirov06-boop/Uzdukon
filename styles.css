@@ -957,6 +957,7 @@ button, input, select { font-family: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   max-height: 92vh;
+  max-height: 92dvh;
   overflow: hidden;
   padding-bottom: 14px;
 }
@@ -978,9 +979,23 @@ button, input, select { font-family: inherit; color: inherit; }
 .ord-modal-foot {
   flex-shrink: 0;
   display: grid;
-  gap: 10px;
+  gap: 8px;
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+.ord-save-step {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding-top: 4px;
+}
+.ord-modal-body[hidden],
+.ord-modal-foot[hidden],
+.ord-save-step[hidden] {
+  display: none !important;
 }
 
 /* ===== Order Card Watermark & Cancelled Dim ===== */

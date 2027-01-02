@@ -15,7 +15,7 @@
   <meta http-equiv="Expires" content="0" />
   <title>UzDokon SaaS — Ko‘p Magazinli Boshqaruv Tizimi</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261231_6" />
-  <link rel="stylesheet" href="./styles.css?v=20270101_19" />
+  <link rel="stylesheet" href="./styles.css?v=20270102_1" />
 </head>
 <body>
   <div class="bg-fx" aria-hidden="true"></div>
@@ -873,7 +873,7 @@
     <div class="modal order-modal">
       <div class="modal-head"><h3 id="ordModalTitle">📋 Buyurtma yaratish</h3><button type="button" class="icon-close" data-close="orderModal">×</button></div>
       <form id="ordForm" class="ord-modal-form">
-        <div class="ord-modal-body">
+        <div class="ord-modal-body" id="ordEditBody">
           <input type="hidden" id="ordId" />
           <div class="form-row">
             <label class="field"><span>Buyurtma egasi</span><input type="text" id="ordCustomer" class="input" placeholder="Mijoz ismi" required /></label>
@@ -897,7 +897,11 @@
           <div id="ordItemsList" class="ord-items-list"></div>
         </div>
 
-        <div class="ord-modal-foot">
+        <div class="ord-modal-foot" id="ordStep1Foot">
+          <button type="button" class="btn btn-income" id="ordToSaveStepBtn" style="width:100%;">💾 Saqlash</button>
+        </div>
+
+        <div class="ord-save-step" id="ordSaveStep" hidden>
           <div class="ord-totals-box">
             <div class="ord-tot-row"><span>Jami yuza / og‘irlik:</span><strong id="ordTotalArea">0.00 m²</strong></div>
             <div class="ord-tot-row" id="ordLaborSummaryRow" hidden><span>👷 Jami usta haqi:</span><strong id="ordLaborSummaryAmt" style="color:#fbbf24;">0 so‘m</strong></div>
@@ -915,9 +919,10 @@
           </div>
 
           <div class="form-row">
+            <button type="button" class="btn btn-outline" id="ordBackToEditBtn">← Orqaga</button>
             <button type="button" class="btn btn-outline" data-close="orderModal">Bekor</button>
-            <button type="submit" class="btn btn-income">💾 Saqlash</button>
           </div>
+          <button type="submit" class="btn btn-income" style="width:100%;">💾 Saqlash</button>
         </div>
       </form>
     </div>
@@ -1045,13 +1050,13 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="./config.js?v=20270101_19"></script>
-  <script src="./api.js?v=20270101_19"></script>
-  <script src="./app.js?v=20270101_19"></script>
+  <script src="./config.js?v=20270102_1"></script>
+  <script src="./api.js?v=20270102_1"></script>
+  <script src="./app.js?v=20270102_1"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20270101_19').catch(function () {});
+        navigator.serviceWorker.register('./sw.js?v=20270102_1').catch(function () {});
       });
     }
   </script>
