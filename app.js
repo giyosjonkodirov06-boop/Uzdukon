@@ -90,9 +90,10 @@
     const rawSub = Math.round(Number(order.subtotal || order.final_total || 0));
     const preFinal = Math.round(Number(order.final_total || rawSub));
     const preDisc = Math.max(0, rawSub - preFinal);
-    const prePct = rawSub > 0 ? Math.round((preDisc / rawSub) * 10000) / 100 : 0;
     const items = Array.isArray(order.items) ? order.items : [];
     const { deliv, labor } = getOrderDeliveryAndLabor(order);
+    const discountable = Math.max(0, rawSub - Math.round(deliv + labor));
+    const prePct = discountable > 0 ? Math.round((Math.min(preDisc, discountable) / discountable) * 10000) / 100 : 0;
     const extraLines = [];
     if (labor > 0) extraLines.push(`<div class="rcp-r"><span>👷 Usta haqi</span><strong>${formatMoney(labor)}</strong></div>`);
     if (deliv > 0) extraLines.push(`<div class="rcp-r"><span>🚚 Yetkazib berish</span><strong>${formatMoney(deliv)}</strong></div>`);
@@ -436,11 +437,17 @@
       const delivOn = Boolean($('ordDelivChk')?.checked);
       const delivAmt = delivOn ? Math.max(0, Number($('ordDelivAmt')?.value) || 0) : 0;
 
-      // One combined Jami usta haqi row in the bottom summary
+      // One combined Jami usta haqi & Yetkazib berish row in the bottom summary
+      if ($('ordItemsSubTotal')) $('ordItemsSubTotal').textContent = formatMoney(itemsSub);
       if ($('ordLaborSummaryRow')) $('ordLaborSummaryRow').hidden = laborTotal <= 0;
       if ($('ordLaborSummaryAmt')) $('ordLaborSummaryAmt').textContent = formatMoney(laborTotal);
+      if ($('ordDelivSummaryRow')) $('ordDelivSummaryRow').hidden = delivAmt <= 0;
+      if ($('ordDelivSummaryAmt')) $('ordDelivSummaryAmt').textContent = formatMoney(delivAmt);
 
-      const sub = itemsSub + delivAmt + laborTotal;
+      const extra = delivAmt + laborTotal;
+      if ($('ordNoDiscNote')) $('ordNoDiscNote').hidden = extra <= 0;
+
+      const sub = itemsSub + extra;
       if ($('ordTotalArea')) {
         const parts = [];
         if (area > 0 || kgTot === 0) parts.push(`${area.toFixed(2)} m²`);
@@ -453,11 +460,15 @@
       const finIn = $('ordFinalSum');
       if (!discIn || !finIn) return;
       if (source === 'final') {
-        const fin = Math.max(0, Math.min(sub, Number(finIn.value) || 0));
-        discIn.value = Math.round(Math.max(0, sub - fin));
+        const finVal = Number(finIn.value);
+        const fin = Math.max(extra, Math.min(sub, Number.isFinite(finVal) ? finVal : sub));
+        discIn.value = Math.round(Math.max(0, Math.min(itemsSub, sub - fin)));
       } else {
-        const disc = Math.max(0, Math.min(sub, Number(discIn.value) || 0));
-        finIn.value = Math.round(Math.max(0, sub - disc));
+        const disc = Math.max(0, Math.min(itemsSub, Number(discIn.value) || 0));
+        if (source === 'calc' && (Number(discIn.value) || 0) > itemsSub) {
+          discIn.value = Math.round(disc);
+        }
+        finIn.value = Math.round(Math.max(extra, (itemsSub - disc) + extra));
       }
     } finally {
       ordSyncLock = false;
@@ -1735,18 +1746,28 @@
       `<hr class="rcp-hr"/><div class="rcp-r" style="font-size:15px;font-weight:900;"><span>ASOSIY SUMMA:</span><span>${formatMoney(tot)}</span></div>`;
   }
 
-  function getRawCartTotal() {
+  function getRcpBreakdown() {
     if (pendingOrderCheckout) {
-      return Math.round(Number(pendingOrderCheckout.subtotal || pendingOrderCheckout.final_total || 0));
+      const rawTotal = Math.round(Number(pendingOrderCheckout.subtotal || pendingOrderCheckout.final_total || 0));
+      const { deliv, labor } = getOrderDeliveryAndLabor(pendingOrderCheckout);
+      const extra = Math.round(deliv + labor);
+      const discountable = Math.max(0, rawTotal - extra);
+      return { rawTotal, extra, discountable };
     }
-    return cart.reduce((s, c) => s + getCartItemTotal(c), 0) + getRcpDelivAmt();
+    const discountable = Math.round(cart.reduce((s, c) => s + getCartItemTotal(c), 0));
+    const extra = Math.round(getRcpDelivAmt());
+    return { rawTotal: discountable + extra, extra, discountable };
+  }
+
+  function getRawCartTotal() {
+    return getRcpBreakdown().rawTotal;
   }
 
   function updateRcpCalc() {
-    const rawTotal = getRawCartTotal();
-    const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
-    const discAmt = Math.max(0, rawTotal - finalTotal);
-    const pct = rawTotal > 0 ? Math.round((discAmt / rawTotal) * 10000) / 100 : 0;
+    const { rawTotal, extra, discountable } = getRcpBreakdown();
+    const finalTotal = Math.max(extra, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
+    const discAmt = Math.max(0, Math.min(discountable, rawTotal - finalTotal));
+    const pct = discountable > 0 ? Math.round((discAmt / discountable) * 10000) / 100 : 0;
 
     $('rcpDiscInfoRow').hidden = discAmt <= 0;
     $('rcpDiscAmtText').textContent = `−${formatMoney(discAmt)} (${pct}%)`;
@@ -1758,10 +1779,10 @@
   }
 
   function syncRcpFromPct() {
-    const rawTotal = getRawCartTotal();
+    const { rawTotal, extra, discountable } = getRcpBreakdown();
     const pct = Math.max(0, Math.min(100, Number($('rcpDiscPct').value) || 0));
-    const discAmt = Math.round((rawTotal * pct) / 100);
-    const finalTotal = Math.max(0, rawTotal - discAmt);
+    const discAmt = Math.round((discountable * pct) / 100);
+    const finalTotal = Math.max(extra, rawTotal - discAmt);
     $('rcpFinalIn').value = finalTotal;
     if ($('shPayMethod').value !== 'debt') $('rcpPaidIn').value = finalTotal;
     else if (Number($('rcpPaidIn').value) > finalTotal) $('rcpPaidIn').value = finalTotal;
@@ -1769,11 +1790,11 @@
   }
 
   function syncRcpFromFinal() {
-    const rawTotal = getRawCartTotal();
+    const { rawTotal, extra, discountable } = getRcpBreakdown();
     const finalVal = Number($('rcpFinalIn').value);
-    const finalTotal = Math.max(0, Math.min(rawTotal, Number.isFinite(finalVal) ? finalVal : rawTotal));
-    const discAmt = Math.max(0, rawTotal - finalTotal);
-    const pct = rawTotal > 0 ? Math.round((discAmt / rawTotal) * 10000) / 100 : 0;
+    const finalTotal = Math.max(extra, Math.min(rawTotal, Number.isFinite(finalVal) ? finalVal : rawTotal));
+    const discAmt = Math.max(0, Math.min(discountable, rawTotal - finalTotal));
+    const pct = discountable > 0 ? Math.round((discAmt / discountable) * 10000) / 100 : 0;
     $('rcpDiscPct').value = pct > 0 ? pct : '';
     if ($('shPayMethod').value !== 'debt') $('rcpPaidIn').value = finalTotal;
     else if (Number($('rcpPaidIn').value) > finalTotal) $('rcpPaidIn').value = finalTotal;
@@ -2920,10 +2941,10 @@
     $('rcpConfirmBtn').addEventListener('click', async () => {
       if (isSavingSale || (!cart.length && !pendingOrderCheckout)) return;
       const ordSnap = pendingOrderCheckout;
-      const rawTotal = getRawCartTotal();
-      const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
-      const discAmt = Math.max(0, rawTotal - finalTotal);
-      const discPct = rawTotal > 0 ? Math.round((discAmt / rawTotal) * 10000) / 100 : 0;
+      const { rawTotal, extra, discountable } = getRcpBreakdown();
+      const finalTotal = Math.max(extra, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
+      const discAmt = Math.max(0, Math.min(discountable, rawTotal - finalTotal));
+      const discPct = discountable > 0 ? Math.round((discAmt / discountable) * 10000) / 100 : 0;
       const paid = Math.max(0, Math.min(finalTotal, Number($('rcpPaidIn').value) || 0));
       const debt = Math.max(0, finalTotal - paid);
       const customer = $('rcpCustIn').value.trim() || (ordSnap ? (ordSnap.customer || '') : $('shCustomer').value.trim());
@@ -3384,9 +3405,10 @@
         const delivOn = Boolean($('ordDelivChk')?.checked);
         const delivAmt = delivOn ? Math.max(0, Number($('ordDelivAmt')?.value) || 0) : 0;
         const laborOn = laborTotal > 0;
-        const sub = itemsSub + delivAmt + laborTotal;
-        const disc = Math.max(0, Math.min(sub, Number($('ordDiscount').value) || 0));
-        const finalTot = Math.max(0, sub - disc);
+        const extra = delivAmt + laborTotal;
+        const sub = itemsSub + extra;
+        const disc = Math.max(0, Math.min(itemsSub, Number($('ordDiscount').value) || 0));
+        const finalTot = Math.max(extra, (itemsSub - disc) + extra);
         const orderNo = existingId ? (Number(editingOrderNo) || getNextOrderNo()) : getNextOrderNo();
         const orderObj = {
           id: existingId || uid('ord'),
@@ -3910,9 +3932,9 @@
     if ($('rDateTo')) $('rDateTo').addEventListener('change', (e) => { reportTo = e.target.value; reportRange = 'custom'; renderShopActive(); });
     if ($('rcpPrintBtn')) {
       $('rcpPrintBtn').addEventListener('click', () => {
-        const rawTotal = getRawCartTotal();
-        const finalTotal = Math.max(0, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
-        const discAmt = Math.max(0, rawTotal - finalTotal);
+        const { rawTotal, extra, discountable } = getRcpBreakdown();
+        const finalTotal = Math.max(extra, Math.min(rawTotal, Number($('rcpFinalIn').value) || 0));
+        const discAmt = Math.max(0, Math.min(discountable, rawTotal - finalTotal));
         const paid = Math.max(0, Math.min(finalTotal, Number($('rcpPaidIn').value) || 0));
         const debt = Math.max(0, finalTotal - paid);
         const cust = $('rcpCustIn').value.trim() || $('shCustomer').value.trim();

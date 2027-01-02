@@ -15,7 +15,7 @@
   <meta http-equiv="Expires" content="0" />
   <title>UzDokon SaaS — Ko‘p Magazinli Boshqaruv Tizimi</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg?v=20261231_6" />
-  <link rel="stylesheet" href="./styles.css?v=20270102_1" />
+  <link rel="stylesheet" href="./styles.css?v=20270102_2" />
 </head>
 <body>
   <div class="bg-fx" aria-hidden="true"></div>
@@ -904,8 +904,11 @@
         <div class="ord-save-step" id="ordSaveStep" hidden>
           <div class="ord-totals-box">
             <div class="ord-tot-row"><span>Jami yuza / og‘irlik:</span><strong id="ordTotalArea">0.00 m²</strong></div>
+            <div class="ord-tot-row"><span>Mahsulotlar summasi:</span><strong id="ordItemsSubTotal">0 so‘m</strong></div>
             <div class="ord-tot-row" id="ordLaborSummaryRow" hidden><span>👷 Jami usta haqi:</span><strong id="ordLaborSummaryAmt" style="color:#fbbf24;">0 so‘m</strong></div>
+            <div class="ord-tot-row" id="ordDelivSummaryRow" hidden><span>🚚 Yetkazib berish:</span><strong id="ordDelivSummaryAmt" style="color:#38bdf8;">0 so‘m</strong></div>
             <div class="ord-tot-row"><span>Jami summa:</span><strong id="ordSubTotal">0 so‘m</strong></div>
+            <div class="muted" id="ordNoDiscNote" hidden style="font-size:11.5px;">Yetkazib berish va usta haqiga chegirma qo‘llanilmaydi</div>
             <div class="form-row" style="margin-top:4px;">
               <label class="field">
                 <span>Chegirma (so‘m)</span>
@@ -1050,13 +1053,13 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="./config.js?v=20270102_1"></script>
-  <script src="./api.js?v=20270102_1"></script>
-  <script src="./app.js?v=20270102_1"></script>
+  <script src="./config.js?v=20270102_2"></script>
+  <script src="./api.js?v=20270102_2"></script>
+  <script src="./app.js?v=20270102_2"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js?v=20270102_1').catch(function () {});
+        navigator.serviceWorker.register('./sw.js?v=20270102_2').catch(function () {});
       });
     }
   </script>
