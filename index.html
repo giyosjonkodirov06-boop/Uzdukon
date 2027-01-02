@@ -362,7 +362,12 @@
                 <h2>Chiqim (Tovar / Xomashyo olish)</h2>
                 <div class="muted" id="buySummarySub" style="font-size:12.5px;margin-top:2px;">Xaridlar va yetkazib berish</div>
               </div>
-              <button type="button" class="btn btn-danger" id="openBuyModalBtn">+ Qo‘shish</button>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <select id="buyCatFilter" class="input" style="min-width:165px;width:auto;padding:8px 12px;" aria-label="Chiqim turi bo‘yicha filtr">
+                  <option value="__all__">Hammasi</option>
+                </select>
+                <button type="button" class="btn btn-danger" id="openBuyModalBtn">+ Qo‘shish</button>
+              </div>
             </div>
             <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-top:6px;">
               <div class="kpi red"><span>Mahsulot xaridi</span><strong id="buySumGoods">0 so‘m</strong></div>

@@ -27,6 +27,7 @@
   let searchQ = '';
   let activeCat = '';
   let stockCat = '__all__';
+  let buyCatFilter = '__all__';
   let dashRange = 'today';
   let reportRange = 'all';
   let reportFrom = '';
@@ -1387,10 +1388,27 @@
     } else if (activeView === 'sell') {
       renderSellView();
     } else if (activeView === 'buy') {
+      const catSet = new Set();
+      EXP_PRESET_CATS.forEach((c) => { if (c !== 'Boshqalar') catSet.add(c); });
+      shopData.expenses.forEach((x) => {
+        const cat = parseExpDelivery(x).category || 'Umumiy';
+        if (cat) catSet.add(cat);
+      });
+      const catList = Array.from(catSet);
+      const filterSel = $('buyCatFilter');
+      if (filterSel) {
+        const cur = buyCatFilter && (buyCatFilter === '__all__' || catSet.has(buyCatFilter)) ? buyCatFilter : '__all__';
+        buyCatFilter = cur;
+        filterSel.innerHTML = `<option value="__all__">Hammasi</option>` + catList.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        filterSel.value = cur;
+      }
+      const filteredExpenses = buyCatFilter === '__all__'
+        ? shopData.expenses
+        : shopData.expenses.filter((x) => (parseExpDelivery(x).category || 'Umumiy') === buyCatFilter);
       let sumGoods = 0;
       let sumDeliv = 0;
-      $('shBuyBody').innerHTML = shopData.expenses.length
-        ? shopData.expenses.map((x) => {
+      $('shBuyBody').innerHTML = filteredExpenses.length
+        ? filteredExpenses.map((x) => {
             const d = parseExpDelivery(x);
             const gTot = Number(x.total || 0);
             sumGoods += gTot;
@@ -1401,7 +1419,12 @@
             const catBadge = `<div class="muted" style="font-size:11.5px;margin-top:2px;">${escapeHtml(d.category || 'Umumiy')}</div>`;
             return `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong>${catBadge}</td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td>${dCell}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(gTot + d.amount)}</td><td>${escapeHtml(x.user_name || '—')}</td><td><button type="button" class="btn btn-outline btn-sm" data-edit-buy="${escapeHtml(x.id)}">Tahrirlash</button></td></tr>`;
           }).join('')
-        : '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">Xaridlar yo‘q</td></tr>';
+        : `<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">${buyCatFilter === '__all__' ? 'Xaridlar yo‘q' : 'Bu tur bo‘yicha chiqim yo‘q'}</td></tr>`;
+      if ($('buySummarySub')) {
+        $('buySummarySub').textContent = buyCatFilter === '__all__'
+          ? `Jami ${filteredExpenses.length} ta chiqim`
+          : `${buyCatFilter} · ${filteredExpenses.length} ta chiqim`;
+      }
       if ($('buySumGoods')) $('buySumGoods').textContent = formatMoney(sumGoods);
       if ($('buySumDeliv')) $('buySumDeliv').textContent = formatMoney(sumDeliv);
       if ($('buySumAll')) $('buySumAll').textContent = formatMoney(sumGoods + sumDeliv);
@@ -3224,7 +3247,13 @@
       await loadShopData();
     });
 
-    // Buy (Expenses) — open modal + category/custom + delivery toggle
+    // Buy (Expenses) — open modal + filter + category/custom + delivery toggle
+    if ($('buyCatFilter')) {
+      $('buyCatFilter').addEventListener('change', (e) => {
+        buyCatFilter = e.target.value || '__all__';
+        renderShopActive();
+      });
+    }
     if ($('buyCat')) {
       $('buyCat').addEventListener('change', (e) => {
         const isOther = e.target.value === 'Boshqalar';
