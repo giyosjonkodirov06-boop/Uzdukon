@@ -829,6 +829,27 @@
     <div class="modal">
       <div class="modal-head"><h3>➕ Chiqim qo‘shish</h3><button type="button" class="icon-close" data-close="buyAddModal">×</button></div>
       <form id="shBuyForm" class="form-stack">
+        <label class="field">
+          <span>Turi (Kategoriya)</span>
+          <select id="buyCat" class="input">
+            <option value="Umumiy" selected>Umumiy</option>
+            <option value="Soliq">Soliq</option>
+            <option value="Kommunal">Kommunal</option>
+            <option value="Oziq-ovqat">Oziq-ovqat</option>
+            <option value="Ijara">Ijara</option>
+            <option value="Oylik maosh">Oylik maosh</option>
+            <option value="Transport / Yoqilg‘i">Transport / Yoqilg‘i</option>
+            <option value="Tovar / Xomashyo">Tovar / Xomashyo</option>
+            <option value="Ta’mirlash">Ta’mirlash</option>
+            <option value="Reklama">Reklama</option>
+            <option value="Aloqa / Internet">Aloqa / Internet</option>
+            <option value="Boshqalar">Boshqalar</option>
+          </select>
+        </label>
+        <label class="field" id="buyCatCustomWrap" hidden>
+          <span>Boshqa turi</span>
+          <input type="text" id="buyCatCustom" class="input" placeholder="Qo‘lda kiriting..." />
+        </label>
         <label class="field"><span>Nomi</span><input type="text" id="buyName" class="input" required /></label>
         <div class="form-row">
           <label class="field"><span>Soni</span><input type="number" id="buyQty" class="input" min="0.1" step="any" value="1" required /></label>
@@ -938,6 +959,27 @@
       <form id="editBuyForm" class="form-stack">
         <input type="hidden" id="editBuyId" />
         <label class="field"><span>Sana</span><input type="date" id="editBuyDate" class="input" required /></label>
+        <label class="field">
+          <span>Turi (Kategoriya)</span>
+          <select id="editBuyCat" class="input">
+            <option value="Umumiy">Umumiy</option>
+            <option value="Soliq">Soliq</option>
+            <option value="Kommunal">Kommunal</option>
+            <option value="Oziq-ovqat">Oziq-ovqat</option>
+            <option value="Ijara">Ijara</option>
+            <option value="Oylik maosh">Oylik maosh</option>
+            <option value="Transport / Yoqilg‘i">Transport / Yoqilg‘i</option>
+            <option value="Tovar / Xomashyo">Tovar / Xomashyo</option>
+            <option value="Ta’mirlash">Ta’mirlash</option>
+            <option value="Reklama">Reklama</option>
+            <option value="Aloqa / Internet">Aloqa / Internet</option>
+            <option value="Boshqalar">Boshqalar</option>
+          </select>
+        </label>
+        <label class="field" id="editBuyCatCustomWrap" hidden>
+          <span>Boshqa turi</span>
+          <input type="text" id="editBuyCatCustom" class="input" placeholder="Qo‘lda kiriting..." />
+        </label>
         <label class="field"><span>Nomi</span><input type="text" id="editBuyName" class="input" required /></label>
         <div class="form-row">
           <label class="field"><span>Soni</span><input type="number" id="editBuyQty" class="input" min="0.1" step="any" required /></label>

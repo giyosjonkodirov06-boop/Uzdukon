@@ -121,30 +121,72 @@
     $('rcpModal').hidden = false;
   }
 
-  // Encode / decode optional delivery info inside saas_expenses.note (works with zero SQL migration)
-  function encodeExpNote(enabled, amount, car) {
+  // Encode / decode optional category & delivery info inside saas_expenses.note (works with zero SQL migration)
+  const EXP_PRESET_CATS = new Set([
+    'Umumiy', 'Soliq', 'Kommunal', 'Oziq-ovqat', 'Ijara', 'Oylik maosh',
+    'Transport / Yoqilg‘i', 'Tovar / Xomashyo', 'Ta’mirlash', 'Reklama',
+    'Aloqa / Internet', 'Boshqalar',
+  ]);
+
+  function encodeExpNote(enabled, amount, car, category) {
     const amt = Math.max(0, Number(amount) || 0);
     const c = String(car || '').trim();
-    if (!enabled) return '';
-    return JSON.stringify({ delivery: true, delivery_amount: amt, delivery_car: c });
+    const cat = String(category || 'Umumiy').trim() || 'Umumiy';
+    const hasCustomCat = cat !== 'Umumiy';
+    if (!enabled && !hasCustomCat) return '';
+    const obj = {};
+    if (hasCustomCat) obj.category = cat;
+    if (enabled) {
+      obj.delivery = true;
+      obj.delivery_amount = amt;
+      obj.delivery_car = c;
+    }
+    return JSON.stringify(obj);
   }
 
   function parseExpDelivery(exp) {
-    if (!exp) return { enabled: false, amount: 0, car: '' };
+    if (!exp) return { enabled: false, amount: 0, car: '', category: 'Umumiy' };
     const raw = String(exp.note || '').trim();
     if (raw.startsWith('{')) {
       try {
         const obj = JSON.parse(raw);
-        if (obj && obj.delivery) {
+        if (obj && typeof obj === 'object') {
           return {
-            enabled: true,
-            amount: Math.max(0, Number(obj.delivery_amount) || 0),
-            car: String(obj.delivery_car || '').trim(),
+            enabled: Boolean(obj.delivery),
+            amount: obj.delivery ? Math.max(0, Number(obj.delivery_amount) || 0) : 0,
+            car: obj.delivery ? String(obj.delivery_car || '').trim() : '',
+            category: String(obj.category || 'Umumiy').trim() || 'Umumiy',
           };
         }
       } catch {}
     }
-    return { enabled: false, amount: 0, car: '' };
+    return { enabled: false, amount: 0, car: '', category: 'Umumiy' };
+  }
+
+  function resolveExpCategory(selEl, customEl) {
+    const v = String(selEl?.value || 'Umumiy').trim() || 'Umumiy';
+    if (v === 'Boshqalar') {
+      return String(customEl?.value || '').trim() || 'Boshqalar';
+    }
+    return v;
+  }
+
+  function applyExpCategoryToForm(cat, selEl, customWrapEl, customEl) {
+    if (!selEl) return;
+    const val = String(cat || 'Umumiy').trim() || 'Umumiy';
+    if (EXP_PRESET_CATS.has(val) && val !== 'Boshqalar') {
+      selEl.value = val;
+      if (customWrapEl) customWrapEl.hidden = true;
+      if (customEl) { customEl.value = ''; customEl.required = false; }
+    } else if (val === 'Boshqalar') {
+      selEl.value = 'Boshqalar';
+      if (customWrapEl) customWrapEl.hidden = false;
+      if (customEl) { customEl.value = ''; customEl.required = true; }
+    } else {
+      selEl.value = 'Boshqalar';
+      if (customWrapEl) customWrapEl.hidden = false;
+      if (customEl) { customEl.value = val; customEl.required = true; }
+    }
   }
 
   function ordersLocalKey() {
@@ -1356,7 +1398,8 @@
             const dCell = d.enabled
               ? `<span class="deliv-pill">🚚 ${formatMoney(d.amount)}</span>${d.car ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">🚗 ${escapeHtml(d.car)}</div>` : ''}`
               : '<span class="muted">—</span>';
-            return `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td>${dCell}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(gTot + d.amount)}</td><td>${escapeHtml(x.user_name || '—')}</td><td><button type="button" class="btn btn-outline btn-sm" data-edit-buy="${escapeHtml(x.id)}">Tahrirlash</button></td></tr>`;
+            const catBadge = `<div class="muted" style="font-size:11.5px;margin-top:2px;">${escapeHtml(d.category || 'Umumiy')}</div>`;
+            return `<tr><td>${escapeHtml(x.date)}</td><td><strong>${escapeHtml(x.name)}</strong>${catBadge}</td><td>${x.qty} ${escapeHtml(x.unit)}</td><td>${formatMoney(x.price)}</td><td>${dCell}</td><td style="color:var(--expense-l);font-weight:800;">${formatMoney(gTot + d.amount)}</td><td>${escapeHtml(x.user_name || '—')}</td><td><button type="button" class="btn btn-outline btn-sm" data-edit-buy="${escapeHtml(x.id)}">Tahrirlash</button></td></tr>`;
           }).join('')
         : '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">Xaridlar yo‘q</td></tr>';
       if ($('buySumGoods')) $('buySumGoods').textContent = formatMoney(sumGoods);
@@ -1505,7 +1548,7 @@
               const gTot = Number(x.total || 0);
               return `<tr>
                 <td>${escapeHtml(x.date)}</td>
-                <td><strong>${escapeHtml(x.name)}</strong></td>
+                <td><strong>${escapeHtml(x.name)}</strong><div class="muted" style="font-size:11.5px;margin-top:2px;">${escapeHtml(d.category || 'Umumiy')}</div></td>
                 <td>${formatMoney(gTot)}</td>
                 <td>${d.enabled ? `<span class="deliv-pill">🚚 ${formatMoney(d.amount)}</span>` : '<span class="muted">—</span>'}</td>
                 <td>${d.car ? escapeHtml(d.car) : '<span class="muted">—</span>'}</td>
@@ -3181,12 +3224,35 @@
       await loadShopData();
     });
 
-    // Buy (Expenses) — open modal + delivery toggle
+    // Buy (Expenses) — open modal + category/custom + delivery toggle
+    if ($('buyCat')) {
+      $('buyCat').addEventListener('change', (e) => {
+        const isOther = e.target.value === 'Boshqalar';
+        if ($('buyCatCustomWrap')) $('buyCatCustomWrap').hidden = !isOther;
+        if ($('buyCatCustom')) {
+          $('buyCatCustom').required = isOther;
+          if (isOther) $('buyCatCustom').focus();
+          else $('buyCatCustom').value = '';
+        }
+      });
+    }
+    if ($('editBuyCat')) {
+      $('editBuyCat').addEventListener('change', (e) => {
+        const isOther = e.target.value === 'Boshqalar';
+        if ($('editBuyCatCustomWrap')) $('editBuyCatCustomWrap').hidden = !isOther;
+        if ($('editBuyCatCustom')) {
+          $('editBuyCatCustom').required = isOther;
+          if (isOther) $('editBuyCatCustom').focus();
+          else $('editBuyCatCustom').value = '';
+        }
+      });
+    }
     if ($('openBuyModalBtn')) {
       $('openBuyModalBtn').addEventListener('click', () => {
         $('shBuyForm').reset();
         $('buyQty').value = 1;
         $('buyUnit').value = 'dona';
+        applyExpCategoryToForm('Umumiy', $('buyCat'), $('buyCatCustomWrap'), $('buyCatCustom'));
         if ($('buyDelivChk')) $('buyDelivChk').checked = false;
         if ($('buyDelivBox')) $('buyDelivBox').hidden = true;
         if ($('buyAddModal')) $('buyAddModal').hidden = false;
@@ -3210,19 +3276,21 @@
       const delivOn = Boolean($('buyDelivChk')?.checked);
       const delivAmt = delivOn ? (Math.max(0, Number($('buyDelivAmt')?.value) || 0)) : 0;
       const delivCar = delivOn ? String($('buyDelivCar')?.value || '').trim() : '';
+      const category = resolveExpCategory($('buyCat'), $('buyCatCustom'));
       await sbFetch('saas_expenses', {
         method: 'POST', headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({
           id: uid('exp'), shop_id: session.shop.id, name: $('buyName').value.trim(), qty,
           unit: $('buyUnit').value.trim() || 'dona', price, total: Math.round(qty * price),
           date: todayISO(), supplier: $('buySupplier').value.trim(),
-          note: encodeExpNote(delivOn, delivAmt, delivCar),
+          note: encodeExpNote(delivOn, delivAmt, delivCar, category),
           user_name: session.user.name,
         }),
       });
       $('shBuyForm').reset();
       $('buyQty').value = 1;
       $('buyUnit').value = 'dona';
+      applyExpCategoryToForm('Umumiy', $('buyCat'), $('buyCatCustomWrap'), $('buyCatCustom'));
       if ($('buyDelivBox')) $('buyDelivBox').hidden = true;
       if ($('buyAddModal')) $('buyAddModal').hidden = true;
       toast('Xarid saqlandi!');
@@ -3591,6 +3659,7 @@
         const d = parseExpDelivery(x);
         $('editBuyId').value = x.id;
         $('editBuyDate').value = x.date || todayISO();
+        applyExpCategoryToForm(d.category, $('editBuyCat'), $('editBuyCatCustomWrap'), $('editBuyCatCustom'));
         $('editBuyName').value = x.name || '';
         $('editBuyQty').value = x.qty ?? 1;
         $('editBuyUnit').value = x.unit || 'dona';
@@ -3612,6 +3681,7 @@
         const delivOn = Boolean($('editBuyDelivChk')?.checked);
         const delivAmt = delivOn ? (Math.max(0, Number($('editBuyDelivAmt')?.value) || 0)) : 0;
         const delivCar = delivOn ? String($('editBuyDelivCar')?.value || '').trim() : '';
+        const category = resolveExpCategory($('editBuyCat'), $('editBuyCatCustom'));
         const patch = {
           date: $('editBuyDate').value || todayISO(),
           name: $('editBuyName').value.trim(),
@@ -3620,7 +3690,7 @@
           price,
           total: Math.round(qty * price),
           supplier: $('editBuySupplier').value.trim(),
-          note: encodeExpNote(delivOn, delivAmt, delivCar),
+          note: encodeExpNote(delivOn, delivAmt, delivCar, category),
         };
         if (!patch.name) return;
         try {
